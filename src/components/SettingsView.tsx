@@ -1,0 +1,864 @@
+import React, { useState } from 'react';
+import {
+  Bell,
+  Check,
+  ChevronDown,
+  Clock,
+  DatabaseBackup,
+  Download,
+  KeyRound,
+  RotateCcw,
+  Save,
+  School,
+  Send,
+  Trash2,
+  Upload,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  AppState,
+  AttendanceStatus,
+  CLASS_LIST,
+  MessageTemplate,
+  ScheduleSettings,
+  SchoolProfile,
+  TelegramSettings,
+  TemplateKey,
+  UserAccount,
+  UserRole,
+} from '../types';
+import { formatLocalDate, formatTemplateMessage } from '../data/seedData';
+
+interface SettingsViewProps {
+  state: AppState;
+  onUpdateProfile: (profile: SchoolProfile) => void;
+  onUpdateSchedule: (schedule: ScheduleSettings) => void;
+  onUpdateTelegram: (telegram: TelegramSettings) => void;
+  onUpdateTemplates: (templates: Record<TemplateKey, MessageTemplate>) => void;
+  onUpdateUsers: (users: UserAccount[]) => void;
+  onRestoreState: (next: AppState) => void;
+  onResetDemo: () => void;
+  onTestTelegramSend: (chatId: string, message: string) => Promise<{ ok: boolean; detail: string }>;
+}
+
+type SettingsTab = 'school' | 'schedule' | 'telegram' | 'templates' | 'accounts' | 'backup';
+
+const TEMPLATE_KEYS: TemplateKey[] = [
+  'Hadir',
+  'Hadir Terlambat',
+  'Pulang',
+  'Ijin',
+  'Sakit',
+  'Alfa',
+];
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  state,
+  onUpdateProfile,
+  onUpdateSchedule,
+  onUpdateTelegram,
+  onUpdateTemplates,
+  onUpdateUsers,
+  onRestoreState,
+  onResetDemo,
+  onTestTelegramSend,
+}) => {
+  const [tab, setTab] = useState<SettingsTab>('school');
+  const [notice, setNotice] = useState('');
+
+  // School profile local state
+  const [profileForm, setProfileForm] = useState<SchoolProfile>(state.profile);
+  // Schedule local state
+  const [scheduleForm, setScheduleForm] = useState<ScheduleSettings>(state.schedule);
+  // Telegram local state
+  const [telegramForm, setTelegramForm] = useState<TelegramSettings>(state.telegram);
+  const [testChatId, setTestChatId] = useState(state.students[0]?.telegramChatId || '');
+  const [testStatus, setTestStatus] = useState('');
+  const [testingBot, setTestingBot] = useState(false);
+
+  // Templates local state
+  const [templatesForm, setTemplatesForm] = useState(state.templates);
+  const [activeTplKey, setActiveTplKey] = useState<TemplateKey>('Hadir');
+
+  // Accounts state
+  const [newUserRole, setNewUserRole] = useState<UserRole>('pos');
+  const [newUsername, setNewUsername] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newNip, setNewNip] = useState('');
+  const [newClass, setNewClass] = useState('');
+  const [classPopupTarget, setClassPopupTarget] = useState<'new' | string | null>(null);
+  const [bulkTeachersText, setBulkTeachersText] = useState(
+    'guru_1a, 123456, Dewi Anggraini S.Pd, 1\nguru_2a, 123456, Slamet Riyadi S.Pd, 2',
+  );
+
+  const showNotice = (msg: string) => {
+    setNotice(msg);
+    setTimeout(() => setNotice(''), 4000);
+  };
+
+  const handleImageFile = (file: File | undefined, cb: (dataUrl: string) => void) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => cb(String(reader.result || ''));
+    reader.readAsDataURL(file);
+  };
+
+  const handleTestBotToken = async () => {
+    setTestingBot(true);
+    setTestStatus('');
+    try {
+      const res = await fetch('/api/telegram/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ botToken: telegramForm.botToken }),
+      });
+      const data = (await res.json()) as { ok?: boolean; result?: { username?: string }; error?: string };
+      if (data.ok && data.result?.username) {
+        const handle = `@${data.result.username}`;
+        setTelegramForm((prev) => ({ ...prev, botUsername: handle }));
+        setTestStatus(`Berhasil terhubung ke bot ${handle}!`);
+      } else {
+        setTestStatus(`Gagal: ${data.error || 'Token tidak valid'}`);
+      }
+    } catch {
+      setTestStatus('Gagal menghubungi server proxy Telegram.');
+    } finally {
+      setTestingBot(false);
+    }
+  };
+
+  const handleSendTestMessage = async () => {
+    if (!testChatId.trim()) {
+      setTestStatus('Masukkan Chat ID Telegram tujuan uji coba.');
+      return;
+    }
+    setTestingBot(true);
+    const sample = formatTemplateMessage(templatesForm.Hadir, {
+      nama: state.students[0]?.name || 'Siswa Contoh',
+      nis: state.students[0]?.nis || '20260101',
+      kelas: state.students[0]?.kelas || '1',
+      tanggal: formatLocalDate(),
+      jam: '06:40:12',
+      status: 'Hadir',
+      sekolah: profileForm.name,
+    });
+    const res = await onTestTelegramSend(testChatId.trim(), sample);
+    setTestStatus(res.detail);
+    setTestingBot(false);
+  };
+
+  const handleAddAccount = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newUsername.trim() || !newPassword.trim()) return;
+    const assigned = newClass || undefined;
+    const acc: UserAccount = {
+      id: `u-${Date.now()}`,
+      username: newUsername.trim(),
+      password: newPassword.trim(),
+      name: newName.trim() || newUsername.trim(),
+      nip: newNip.trim() || undefined,
+      role: newUserRole,
+      assignedClass: assigned,
+      active: true,
+    };
+    onUpdateUsers([...state.users, acc]);
+    setNewUsername('');
+    setNewPassword('');
+    setNewName('');
+    setNewNip('');
+    setNewClass('');
+    showNotice(
+      assigned
+        ? `Akun ${acc.username} (${acc.role}) berhasil ditambahkan sebagai Wali Kelas ${assigned} dan otomatis terhubung ke laporan Kelas ${assigned}.`
+        : `Akun ${acc.username} (${acc.role}) berhasil ditambahkan.`,
+    );
+  };
+
+  const handleUpdateUserCred = (id: string, field: 'username' | 'password' | 'nip', value: string) => {
+    onUpdateUsers(state.users.map((u) => (u.id === id ? { ...u, [field]: value } : u)));
+  };
+
+  const handleAssignClassFromPopup = (kelasVal: string) => {
+    if (!classPopupTarget) return;
+    if (classPopupTarget === 'new') {
+      setNewClass(kelasVal);
+      if (kelasVal && newUserRole === 'pos') {
+        // Keep user's chosen role intact while assigning the class
+      }
+    } else {
+      const targetUser = state.users.find((u) => u.id === classPopupTarget);
+      onUpdateUsers(
+        state.users.map((u) =>
+          u.id === classPopupTarget ? { ...u, assignedClass: kelasVal || undefined } : u,
+        ),
+      );
+      if (targetUser) {
+        showNotice(
+          kelasVal
+            ? `${targetUser.name} diatur sebagai Wali Kelas ${kelasVal} (otomatis tercetak di laporan Kelas ${kelasVal}).`
+            : `Penugasan wali kelas untuk ${targetUser.name} dihapus.`,
+        );
+      }
+    }
+    setClassPopupTarget(null);
+  };
+
+  const handleDeleteUser = (id: string) => {
+    const target = state.users.find((u) => u.id === id);
+    if (!target || target.role === 'admin') return;
+    onUpdateUsers(state.users.filter((u) => u.id !== id));
+    showNotice(`Akun ${target.username} telah dihapus.`);
+  };
+
+  const handleBulkTeachers = () => {
+    const lines = bulkTeachersText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const added: UserAccount[] = [];
+    lines.forEach((line, idx) => {
+      const [u, p, n, k, nipVal] = line.split(/[,\t;]/).map((x) => x.trim());
+      if (!u || !p) return;
+      added.push({
+        id: `u-bulk-${Date.now()}-${idx}`,
+        username: u,
+        password: p,
+        name: n || u,
+        nip: nipVal || undefined,
+        role: 'guru',
+        assignedClass: CLASS_LIST.includes(k as (typeof CLASS_LIST)[number]) ? k : '1',
+        active: true,
+      });
+    });
+    if (added.length > 0) {
+      onUpdateUsers([...state.users, ...added]);
+      showNotice(`${added.length} akun guru berhasil ditambahkan secara massal.`);
+    }
+  };
+
+  const handleDownloadBackup = () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `backup-hadirgo-tg-${formatLocalDate()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showNotice('File backup JSON berhasil diunduh.');
+  };
+
+  const handleRestoreFile = (file?: File) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '')) as AppState;
+        if (Array.isArray(parsed.students) && Array.isArray(parsed.users)) {
+          onRestoreState(parsed);
+          showNotice('Backup berhasil dipulihkan!');
+        } else {
+          showNotice('Format file backup tidak valid.');
+        }
+      } catch {
+        showNotice('Gagal membaca file JSON backup.');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const activeTpl = templatesForm[activeTplKey];
+  const tplPreview = formatTemplateMessage(activeTpl, {
+    nama: state.students[0]?.name || 'Ahmad Fauzi Pratama',
+    nis: state.students[0]?.nis || '20260101',
+    kelas: state.students[0]?.kelas || '1',
+    tanggal: formatLocalDate(),
+    jam: '06:42:15',
+    status: activeTpl.key,
+    sekolah: profileForm.name,
+    keterangan: activeTpl.key === 'Sakit' ? 'Demam ringan' : 'Acara keluarga',
+  });
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-[#0F172A] tracking-tight">Pengaturan Sistem</h1>
+        <p className="text-sm text-slate-500 mt-1">
+          Kelola profil sekolah, jam masuk/pulang, API Key Telegram, template notifikasi, akun pengguna, dan backup data.
+        </p>
+      </div>
+
+      {notice && (
+        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
+          {notice}
+        </div>
+      )}
+
+      {/* Horizontal Settings Navigation */}
+      <div className="flex flex-wrap items-center gap-1.5 bg-white p-1.5 rounded-2xl shadow-sm w-fit max-w-full overflow-x-auto">
+        {([
+          { id: 'school', label: 'Profil Sekolah', icon: School },
+          { id: 'schedule', label: 'Jam Masuk & Pulang', icon: Clock },
+          { id: 'telegram', label: 'API Telegram', icon: KeyRound },
+          { id: 'templates', label: 'Template Notif', icon: Bell },
+          { id: 'accounts', label: 'Akun Admin/Guru/Pos', icon: Users },
+          { id: 'backup', label: 'Backup & Restore', icon: DatabaseBackup },
+        ] as const).map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
+                tab === item.id ? 'bg-[#2563EB] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Profil Sekolah */}
+      {tab === 'school' && (
+        <div className="bg-white rounded-3xl p-6 shadow-[0_8px_24px_-10px_rgba(15,23,42,0.08)] space-y-4 max-w-3xl">
+          <h2 className="text-lg font-bold text-[#0F172A]">Profil Sekolah & Kop Laporan</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Sekolah</label>
+              <input value={profileForm.name} onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">NPSN</label>
+              <input value={profileForm.npsn} onChange={(e) => setProfileForm({ ...profileForm, npsn: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono" />
+            </div>
+            <div className="md:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Alamat Lengkap Sekolah</label>
+              <input value={profileForm.address} onChange={(e) => setProfileForm({ ...profileForm, address: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Kepala Sekolah</label>
+              <input value={profileForm.principalName} onChange={(e) => setProfileForm({ ...profileForm, principalName: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">NIP Kepala Sekolah</label>
+              <input value={profileForm.principalNip} onChange={(e) => setProfileForm({ ...profileForm, principalNip: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Alamat Website</label>
+              <input value={profileForm.website} onChange={(e) => setProfileForm({ ...profileForm, website: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Nomor Telepon</label>
+              <input value={profileForm.phone} onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Nomor WA Sekolah</label>
+              <input value={profileForm.whatsapp} onChange={(e) => setProfileForm({ ...profileForm, whatsapp: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Nomor Telegram Sekolah</label>
+              <input
+                value={profileForm.telegram || ''}
+                onChange={(e) => setProfileForm({ ...profileForm, telegram: e.target.value })}
+                placeholder="Contoh: 6281234567890 atau @username"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+            <div className="p-4 rounded-2xl bg-[#F8FAFC] border border-slate-200">
+              <label className="block text-xs font-semibold text-slate-700 mb-2">Unggah Logo Sekolah</label>
+              {profileForm.logoUrl && <img src={profileForm.logoUrl} alt="Logo Sekolah" className="h-14 object-contain mb-2" />}
+              <input type="file" accept="image/*" onChange={(e) => handleImageFile(e.target.files?.[0], (url) => setProfileForm({ ...profileForm, logoUrl: url }))} className="text-xs w-full" />
+            </div>
+            <div className="p-4 rounded-2xl bg-[#F8FAFC] border border-slate-200">
+              <label className="block text-xs font-semibold text-slate-700 mb-2">Unggah Tanda Tangan Kepsek</label>
+              {profileForm.signatureUrl && <img src={profileForm.signatureUrl} alt="TTD Kepsek" className="h-14 object-contain mb-2" />}
+              <input type="file" accept="image/*" onChange={(e) => handleImageFile(e.target.files?.[0], (url) => setProfileForm({ ...profileForm, signatureUrl: url }))} className="text-xs w-full" />
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              onUpdateProfile(profileForm);
+              showNotice('Profil sekolah berhasil disimpan.');
+            }}
+            className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
+          >
+            <Save className="w-4 h-4" />
+            <span>Simpan Profil Sekolah</span>
+          </button>
+        </div>
+      )}
+
+      {/* Jam Masuk & Pulang */}
+      {tab === 'schedule' && (
+        <div className="bg-white rounded-3xl p-6 shadow-[0_8px_24px_-10px_rgba(15,23,42,0.08)] space-y-4 max-w-xl">
+          <h2 className="text-lg font-bold text-[#0F172A]">Pengaturan Jam Masuk & Pulang</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Mulai Masuk (WIB)</label>
+              <input type="time" value={scheduleForm.checkInStart} onChange={(e) => setScheduleForm({ ...scheduleForm, checkInStart: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Batas Terlambat (WIB)</label>
+              <input type="time" value={scheduleForm.lateCutoff} onChange={(e) => setScheduleForm({ ...scheduleForm, lateCutoff: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Mulai Pulang (WIB)</label>
+              <input type="time" value={scheduleForm.checkOutStart} onChange={(e) => setScheduleForm({ ...scheduleForm, checkOutStart: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono" />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Mode Scanner Bawaan</label>
+            <select value={scheduleForm.activeScanMode} onChange={(e) => setScheduleForm({ ...scheduleForm, activeScanMode: e.target.value as ScheduleSettings['activeScanMode'] })} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white">
+              <option value="auto">Otomatis (Scan pertama = Masuk, kedua = Pulang)</option>
+              <option value="masuk">Hanya Presensi Masuk</option>
+              <option value="pulang">Hanya Presensi Pulang</option>
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onUpdateSchedule(scheduleForm);
+              showNotice('Jadwal jam masuk & pulang berhasil disimpan.');
+            }}
+            className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
+          >
+            <Save className="w-4 h-4" />
+            <span>Simpan Jam Presensi</span>
+          </button>
+        </div>
+      )}
+
+      {/* API Key Telegram */}
+      {tab === 'telegram' && (
+        <div className="bg-white rounded-3xl p-6 shadow-[0_8px_24px_-10px_rgba(15,23,42,0.08)] space-y-5 max-w-3xl">
+          <div>
+            <h2 className="text-lg font-bold text-[#0F172A]">Pengaturan API Key Bot Telegram & Jadwal Kirim</h2>
+            <p className="text-xs text-slate-500 mt-1">
+              Masukkan Token Bot dari @BotFather agar Telegram sekolah dapat mengirim pesan real-time langsung ke Telegram orang tua siswa.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="md:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Bot Token Telegram (@BotFather)</label>
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  value={telegramForm.botToken}
+                  onChange={(e) => setTelegramForm({ ...telegramForm, botToken: e.target.value })}
+                  placeholder="Contoh: 7123456789:AAHxxxxxxxxxxxxxxxxxxxx"
+                  className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleTestBotToken()}
+                  disabled={testingBot}
+                  className="px-4 py-2 rounded-xl bg-[#0EA5E9] hover:bg-[#0284C7] text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  Cek Bot
+                </button>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Username Bot Sekolah</label>
+              <input value={telegramForm.botUsername} onChange={(e) => setTelegramForm({ ...telegramForm, botUsername: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono" />
+            </div>
+            <div className="flex items-end pb-2">
+              <label className="flex items-center gap-2 text-sm font-semibold text-slate-700 cursor-pointer">
+                <input type="checkbox" checked={telegramForm.autoSend} onChange={(e) => setTelegramForm({ ...telegramForm, autoSend: e.target.checked })} className="w-4 h-4 accent-blue-600" />
+                <span>Kirim Notifikasi Otomatis Real-Time</span>
+              </label>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-1">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Jadwal Notif Masuk</label>
+              <input type="time" value={telegramForm.scheduleMasuk} onChange={(e) => setTelegramForm({ ...telegramForm, scheduleMasuk: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Jadwal Notif Alfa</label>
+              <input type="time" value={telegramForm.scheduleAlfa} onChange={(e) => setTelegramForm({ ...telegramForm, scheduleAlfa: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Jadwal Notif Pulang</label>
+              <input type="time" value={telegramForm.schedulePulang} onChange={(e) => setTelegramForm({ ...telegramForm, schedulePulang: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Jadwal Rekap Harian</label>
+              <input type="time" value={telegramForm.scheduleRecap} onChange={(e) => setTelegramForm({ ...telegramForm, scheduleRecap: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono" />
+            </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-[#F0F9FF] border border-sky-200 space-y-2.5">
+            <div className="text-xs font-bold text-sky-900">Uji Coba Kirim Pesan ke Telegram Orang Tua</div>
+            <div className="flex flex-wrap gap-2">
+              <input
+                value={testChatId}
+                onChange={(e) => setTestChatId(e.target.value)}
+                placeholder="Chat ID Telegram tujuan"
+                className="flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-sky-200 bg-white text-sm font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSendTestMessage()}
+                disabled={testingBot}
+                className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Kirim Tes</span>
+              </button>
+            </div>
+            {testStatus && <div className="text-xs font-medium text-sky-900">{testStatus}</div>}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              onUpdateTelegram(telegramForm);
+              showNotice('Pengaturan API & jadwal Telegram berhasil disimpan.');
+            }}
+            className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
+          >
+            <Save className="w-4 h-4" />
+            <span>Simpan Pengaturan Telegram</span>
+          </button>
+        </div>
+      )}
+
+      {/* Templates Notifikasi */}
+      {tab === 'templates' && (
+        <div className="bg-white rounded-3xl p-6 shadow-[0_8px_24px_-10px_rgba(15,23,42,0.08)] space-y-5">
+          <div>
+            <h2 className="text-lg font-bold text-[#0F172A]">Template Notifikasi Telegram Otomatis</h2>
+            <p className="text-xs text-slate-500 mt-1">
+              Sesuaikan pesan dengan variabel dinamis: <span className="font-mono text-slate-700">{'{nama} {nis} {kelas} {tanggal} {jam} {status} {sekolah} {keterangan}'}</span>
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            {TEMPLATE_KEYS.map((key) => {
+              const tpl = templatesForm[key];
+              const active = activeTplKey === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setActiveTplKey(key)}
+                  className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                    active ? 'border-blue-500 bg-blue-50/70 shadow-sm' : 'border-slate-200 bg-white hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="text-xl mb-1">{tpl.emoji}</div>
+                  <div className="text-xs font-bold text-[#0F172A]">{key}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <span className="text-xl">{activeTpl.emoji}</span>
+                <span className="font-bold text-sm text-[#0F172A]">Edit Template: {activeTpl.title}</span>
+              </div>
+              <textarea
+                rows={8}
+                value={activeTpl.body}
+                onChange={(e) =>
+                  setTemplatesForm({
+                    ...templatesForm,
+                    [activeTplKey]: { ...activeTpl, body: e.target.value },
+                  })
+                }
+                className="w-full p-4 rounded-2xl bg-[#F8FAFC] border border-slate-200 text-xs font-mono text-slate-800 leading-relaxed"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateTemplates(templatesForm);
+                  showNotice(`Template notifikasi "${activeTpl.title}" berhasil disimpan.`);
+                }}
+                className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
+              >
+                <Save className="w-4 h-4" />
+                <span>Simpan Semua Template</span>
+              </button>
+            </div>
+
+            <div>
+              <div className="text-xs font-semibold text-slate-500 mb-2">Pratinjau Pesan Telegram Orang Tua:</div>
+              <div className="rounded-2xl bg-gradient-to-br from-[#0EA5E9]/15 to-[#6366F1]/10 p-5 border border-sky-100">
+                <div className="bg-white rounded-2xl rounded-tl-sm p-4 shadow-sm max-w-sm">
+                  <div className="text-xs font-bold text-[#0284C7] mb-1.5 flex items-center gap-1.5">
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{telegramForm.botUsername || '@HadirGoTG_Bot'}</span>
+                  </div>
+                  <div
+                    className="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed"
+                    dangerouslySetInnerHTML={{
+                      __html: tplPreview
+                        .replaceAll('<script', '&lt;script')
+                        .replaceAll('</script', '&lt;/script'),
+                    }}
+                  />
+                  <div className="text-[10px] text-slate-400 text-right mt-2 font-mono">06:42 WIB ✓✓</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Akun Admin, Guru Massal & Pos Scanner */}
+      {tab === 'accounts' && (
+        <div className="space-y-5">
+          <div className="bg-white rounded-3xl p-6 shadow-[0_8px_24px_-10px_rgba(15,23,42,0.08)]">
+            <h2 className="text-lg font-bold text-[#0F172A] mb-3">Tambah Akun (Pos Scanner / Guru / Kepala Sekolah)</h2>
+            <form onSubmit={handleAddAccount} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3 items-end">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Peran</label>
+                <select value={newUserRole} onChange={(e) => setNewUserRole(e.target.value as UserRole)} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white">
+                  <option value="pos">Pos Scanner</option>
+                  <option value="guru">Guru Kelas</option>
+                  <option value="kepsek">Kepala Sekolah</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap</label>
+                <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Nama pengguna" className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">NIP</label>
+                <input value={newNip} onChange={(e) => setNewNip(e.target.value)} placeholder="Opsional" className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Username</label>
+                <input required value={newUsername} onChange={(e) => setNewUsername(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Password</label>
+                <input required value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-mono" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Wali Kelas</label>
+                <button
+                  type="button"
+                  onClick={() => setClassPopupTarget('new')}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-blue-50/50 hover:border-blue-300 text-sm flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                >
+                  <span className={newClass ? 'text-[#0F172A] font-semibold' : 'text-slate-400'}>
+                    {newClass ? `Kelas ${newClass}` : 'Pilih Kelas'}
+                  </span>
+                  <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+              </div>
+              <button type="submit" className="py-2 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
+                <UserPlus className="w-4 h-4" />
+                <span>Tambah</span>
+              </button>
+            </form>
+          </div>
+
+          <div className="bg-white rounded-3xl p-6 shadow-[0_8px_24px_-10px_rgba(15,23,42,0.08)] space-y-3">
+            <h2 className="text-lg font-bold text-[#0F172A]">Impor Akun Guru Secara Massal</h2>
+            <p className="text-xs text-slate-500">
+              Format per baris: <span className="font-mono text-slate-700">username, password, Nama Guru, Kelas (1-12), NIP (opsional)</span>
+            </p>
+            <textarea rows={3} value={bulkTeachersText} onChange={(e) => setBulkTeachersText(e.target.value)} className="w-full p-3 rounded-2xl bg-[#F8FAFC] border border-slate-200 font-mono text-xs" />
+            <button type="button" onClick={handleBulkTeachers} className="px-4 py-2 rounded-xl bg-[#0EA5E9] hover:bg-[#0284C7] text-white text-xs font-semibold cursor-pointer">
+              Impor Akun Guru Massal
+            </button>
+          </div>
+
+          <div className="bg-white rounded-3xl p-6 shadow-[0_8px_24px_-10px_rgba(15,23,42,0.08)]">
+            <h2 className="text-lg font-bold text-[#0F172A] mb-3">Daftar Akun (Edit Username & Password Langsung)</h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                    <th className="py-2.5 pr-2">Nama</th>
+                    <th className="py-2.5 px-2">Peran</th>
+                    <th className="py-2.5 px-2">NIP</th>
+                    <th className="py-2.5 px-2">Username</th>
+                    <th className="py-2.5 px-2">Password</th>
+                    <th className="py-2.5 px-2">Wali Kelas</th>
+                    <th className="py-2.5 pl-2 text-right">Hapus</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {state.users.map((u) => (
+                    <tr key={u.id}>
+                      <td className="py-2.5 pr-2 font-semibold text-[#0F172A]">
+                        {u.name}
+                      </td>
+                      <td className="py-2.5 px-2 text-xs text-slate-600 uppercase font-semibold">{u.role}</td>
+                      <td className="py-2.5 px-2">
+                        <input
+                          value={u.nip || ''}
+                          onChange={(e) => handleUpdateUserCred(u.id, 'nip', e.target.value)}
+                          placeholder="-"
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-mono w-36"
+                        />
+                      </td>
+                      <td className="py-2.5 px-2">
+                        <input
+                          value={u.username}
+                          onChange={(e) => handleUpdateUserCred(u.id, 'username', e.target.value)}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-mono w-32"
+                        />
+                      </td>
+                      <td className="py-2.5 px-2">
+                        <input
+                          value={u.password}
+                          onChange={(e) => handleUpdateUserCred(u.id, 'password', e.target.value)}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-mono w-28"
+                        />
+                      </td>
+                      <td className="py-2.5 px-2">
+                        <button
+                          type="button"
+                          onClick={() => setClassPopupTarget(u.id)}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-blue-50 hover:border-blue-300 text-xs font-semibold flex items-center justify-between gap-1.5 min-w-[96px] cursor-pointer transition-colors"
+                        >
+                          <span className={u.assignedClass ? 'text-[#2563EB]' : 'text-slate-400'}>
+                            {u.assignedClass ? `Kelas ${u.assignedClass}` : 'Pilih'}
+                          </span>
+                          <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                        </button>
+                      </td>
+                      <td className="py-2.5 pl-2 text-right">
+                        {u.role !== 'admin' && (
+                          <button type="button" onClick={() => handleDeleteUser(u.id)} className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer">
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Popup Pilihan Wali Kelas 1 - 6 */}
+          {classPopupTarget && (() => {
+            const currentSelected =
+              classPopupTarget === 'new'
+                ? newClass
+                : state.users.find((u) => u.id === classPopupTarget)?.assignedClass || '';
+            const targetLabel =
+              classPopupTarget === 'new'
+                ? 'Akun Baru'
+                : state.users.find((u) => u.id === classPopupTarget)?.name || 'Akun';
+            return (
+              <div className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
+                <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6">
+                  <div className="flex items-start justify-between gap-3 mb-4">
+                    <div>
+                      <h3 className="text-lg font-bold text-[#0F172A]">Pilih Wali Kelas</h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Tetapkan kelas untuk <strong>{targetLabel}</strong> agar nama otomatis tercatat di laporan kelas tersebut.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setClassPopupTarget(null)}
+                      className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                      aria-label="Tutup popup"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    {CLASS_LIST.map((k) => {
+                      const active = currentSelected === k;
+                      return (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => handleAssignClassFromPopup(k)}
+                          className={`py-3.5 px-3 rounded-2xl border text-sm font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                            active
+                              ? 'bg-[#2563EB] border-[#2563EB] text-white shadow-md shadow-blue-500/20'
+                              : 'bg-[#F8FAFC] border-slate-200 text-[#0F172A] hover:bg-blue-50 hover:border-blue-300'
+                          }`}
+                        >
+                          {active && <Check className="w-4 h-4 shrink-0" />}
+                          <span>Kelas {k}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleAssignClassFromPopup('')}
+                      className="px-3.5 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                    >
+                      Tidak Ada Kelas
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setClassPopupTarget(null)}
+                      className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* Backup & Restore */}
+      {tab === 'backup' && (
+        <div className="bg-white rounded-3xl p-6 shadow-[0_8px_24px_-10px_rgba(15,23,42,0.08)] space-y-5 max-w-2xl">
+          <h2 className="text-lg font-bold text-[#0F172A]">Backup & Restore Data Sistem</h2>
+          <p className="text-sm text-slate-600">
+            Unduh seluruh data siswa, akun, riwayat presensi, log Telegram, surat pengajuan, template, dan profil sekolah dalam format JSON, atau pulihkan dari file backup sebelumnya.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={handleDownloadBackup}
+              className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>Download Backup JSON</span>
+            </button>
+
+            <label className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center gap-2 cursor-pointer">
+              <Upload className="w-4 h-4" />
+              <span>Restore File JSON</span>
+              <input type="file" accept=".json,application/json" className="hidden" onChange={(e) => handleRestoreFile(e.target.files?.[0])} />
+            </label>
+
+            <button
+              type="button"
+              onClick={() => {
+                onResetDemo();
+                showNotice('Data contoh awal berhasil dikembalikan.');
+              }}
+              className="px-5 py-2.5 rounded-xl bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 text-sm font-semibold flex items-center gap-2 cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Reset Data Awal</span>
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

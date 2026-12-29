@@ -1,0 +1,6 @@
+{
+  "name": "SiHadir TG — Presensi Siswa Notif Telegram Ortu",
+  "description": "Sistem presensi siswa QR 2D & Barcode 1D dengan notifikasi Telegram orang tua otomatis, 5 peran pengguna, cetak kartu ID, laporan PDF/Excel/Word, dan generator kode Google Apps Script lengkap (Code.gs, Setup.gs, Index.html).",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,281 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'jufri27@guru.sd.belajar.id';
+    }
+
+    function isValidClass(val) {
+      return val is string && val in ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
+    }
+
+    function isValidAttendanceStatus(val) {
+      return val is string && val in ['Hadir', 'Hadir Terlambat', 'Ijin', 'Sakit', 'Alfa'];
+    }
+
+    function isValidOptString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidSchoolProfile(data) {
+      return data.keys().hasAll(['name', 'address', 'principalName', 'principalNip', 'npsn', 'website', 'phone', 'whatsapp', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'address', 'principalName', 'principalNip', 'npsn', 'website', 'phone', 'whatsapp', 'telegram', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.address is string && data.address.size() <= 240
+        && data.principalName is string && data.principalName.size() <= 120
+        && data.principalNip is string && data.principalNip.size() <= 40
+        && data.npsn is string && data.npsn.size() <= 30
+        && data.website is string && data.website.size() <= 200
+        && data.phone is string && data.phone.size() <= 40
+        && data.whatsapp is string && data.whatsapp.size() <= 40
+        && isValidOptString(data, 'telegram', 60)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidBootstrapDoc(data) {
+      return data.keys().hasAll(['initialized', 'updatedAt'])
+        && data.keys().hasOnly(['initialized', 'updatedAt'])
+        && data.initialized is bool
+        && data.updatedAt == request.time;
+    }
+
+    function isValidScheduleSettings(data) {
+      return data.keys().hasAll(['checkInStart', 'lateCutoff', 'checkOutStart', 'activeScanMode', 'updatedAt'])
+        && data.keys().hasOnly(['checkInStart', 'lateCutoff', 'checkOutStart', 'activeScanMode', 'updatedAt'])
+        && data.checkInStart is string && data.checkInStart.size() <= 10 && data.checkInStart.matches('^[0-9]{2}:[0-9]{2}$')
+        && data.lateCutoff is string && data.lateCutoff.size() <= 10 && data.lateCutoff.matches('^[0-9]{2}:[0-9]{2}$')
+        && data.checkOutStart is string && data.checkOutStart.size() <= 10 && data.checkOutStart.matches('^[0-9]{2}:[0-9]{2}$')
+        && data.activeScanMode is string && data.activeScanMode in ['auto', 'masuk', 'pulang']
+        && data.updatedAt == request.time;
+    }
+
+    function isValidTelegramSettings(data) {
+      return data.keys().hasAll(['botToken', 'botUsername', 'autoSend', 'sendOnMasuk', 'sendOnPulang', 'sendOnLeaveApproval', 'scheduleMasuk', 'schedulePulang', 'scheduleRecap', 'scheduleAlfa', 'updatedAt'])
+        && data.keys().hasOnly(['botToken', 'botUsername', 'autoSend', 'sendOnMasuk', 'sendOnPulang', 'sendOnLeaveApproval', 'scheduleMasuk', 'schedulePulang', 'scheduleRecap', 'scheduleAlfa', 'updatedAt'])
+        && data.botToken is string && data.botToken.size() <= 200
+        && data.botUsername is string && data.botUsername.size() <= 80
+        && data.autoSend is bool
+        && data.sendOnMasuk is bool
+        && data.sendOnPulang is bool
+        && data.sendOnLeaveApproval is bool
+        && data.scheduleMasuk is string && data.scheduleMasuk.size() <= 10
+        && data.schedulePulang is string && data.schedulePulang.size() <= 10
+        && data.scheduleRecap is string && data.scheduleRecap.size() <= 10
+        && data.scheduleAlfa is string && data.scheduleAlfa.size() <= 10
+        && data.updatedAt == request.time;
+    }
+
+    function isValidMessageTemplateMap(m) {
+      return m is map
+        && m.keys().hasAll(['key', 'title', 'emoji', 'accentColor', 'body'])
+        && m.keys().hasOnly(['key', 'title', 'emoji', 'accentColor', 'body'])
+        && m.key is string && m.key.size() <= 30
+        && m.title is string && m.title.size() <= 60
+        && m.emoji is string && m.emoji.size() <= 16
+        && m.accentColor is string && m.accentColor.size() <= 20
+        && m.body is string && m.body.size() <= 2000;
+    }
+
+    function isValidMessageTemplatesDoc(data) {
+      return data.keys().hasAll(['Hadir', 'Hadir Terlambat', 'Pulang', 'Ijin', 'Sakit', 'Alfa', 'updatedAt'])
+        && data.keys().hasOnly(['Hadir', 'Hadir Terlambat', 'Pulang', 'Ijin', 'Sakit', 'Alfa', 'updatedAt'])
+        && isValidMessageTemplateMap(data.Hadir)
+        && isValidMessageTemplateMap(data['Hadir Terlambat'])
+        && isValidMessageTemplateMap(data.Pulang)
+        && isValidMessageTemplateMap(data.Ijin)
+        && isValidMessageTemplateMap(data.Sakit)
+        && isValidMessageTemplateMap(data.Alfa)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidStaffAccount(data) {
+      return data.keys().hasAll(['id', 'username', 'password', 'name', 'role', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'username', 'password', 'name', 'nip', 'role', 'assignedClass', 'active', 'updatedAt'])
+        && isValidId(data.id)
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 80
+        && data.password is string && data.password.size() >= 1 && data.password.size() <= 120
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isValidOptString(data, 'nip', 40)
+        && data.role is string && data.role in ['admin', 'guru', 'pos', 'kepsek']
+        && isValidOptString(data, 'assignedClass', 10)
+        && data.active is bool
+        && data.updatedAt == request.time;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['id', 'nis', 'name', 'kelas', 'gender', 'parentName', 'telegramChatId', 'codeMode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'nis', 'name', 'kelas', 'gender', 'parentName', 'telegramChatId', 'codeMode', 'cardThemeIndex', 'createdAt', 'status', 'graduatedAt', 'graduatedFromClass', 'lastPromotionStatus', 'updatedAt'])
+        && isValidId(data.id)
+        && data.nis is string && data.nis.size() >= 1 && data.nis.size() <= 40
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isValidClass(data.kelas)
+        && data.gender is string && data.gender in ['L', 'P']
+        && data.parentName is string && data.parentName.size() <= 120
+        && data.telegramChatId is string && data.telegramChatId.size() <= 60
+        && data.codeMode is string && data.codeMode in ['qr', 'barcode', 'both']
+        && (!('cardThemeIndex' in data) || (data.cardThemeIndex is number && data.cardThemeIndex >= 0 && data.cardThemeIndex <= 20))
+        && data.createdAt is string && data.createdAt.size() <= 20
+        && (!('status' in data) || (data.status is string && data.status in ['aktif', 'alumni']))
+        && isValidOptString(data, 'graduatedAt', 20)
+        && isValidOptString(data, 'graduatedFromClass', 10)
+        && (!('lastPromotionStatus' in data) || (data.lastPromotionStatus is string && data.lastPromotionStatus in ['naik', 'tidak_naik']))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAttendanceRecord(data) {
+      return data.keys().hasAll(['id', 'studentId', 'nis', 'studentName', 'kelas', 'date', 'timeIn', 'timeOut', 'status', 'scanMethod', 'timestamp', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studentId', 'nis', 'studentName', 'kelas', 'date', 'timeIn', 'timeOut', 'status', 'scanMethod', 'note', 'timestamp', 'updatedAt'])
+        && isValidId(data.id)
+        && data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128
+        && data.nis is string && data.nis.size() >= 1 && data.nis.size() <= 40
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && isValidClass(data.kelas)
+        && data.date is string && data.date.size() <= 20
+        && data.timeIn is string && data.timeIn.size() <= 20
+        && data.timeOut is string && data.timeOut.size() <= 20
+        && isValidAttendanceStatus(data.status)
+        && data.scanMethod is string && data.scanMethod in ['QR 2D', 'Barcode 1D', 'USB/Bluetooth', 'Manual', 'Surat Ortu']
+        && isValidOptString(data, 'note', 300)
+        && data.timestamp is number
+        && data.updatedAt == request.time;
+    }
+
+    function isValidLeaveRequest(data) {
+      return data.keys().hasAll(['id', 'studentId', 'nis', 'studentName', 'kelas', 'parentName', 'type', 'startDate', 'endDate', 'reason', 'letterBody', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studentId', 'nis', 'studentName', 'kelas', 'parentName', 'type', 'startDate', 'endDate', 'reason', 'letterBody', 'status', 'createdAt', 'reviewedBy', 'updatedAt'])
+        && isValidId(data.id)
+        && data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128
+        && data.nis is string && data.nis.size() >= 1 && data.nis.size() <= 40
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && isValidClass(data.kelas)
+        && data.parentName is string && data.parentName.size() <= 120
+        && data.type is string && data.type in ['Ijin', 'Sakit', 'Kepentingan Keluarga']
+        && data.startDate is string && data.startDate.size() <= 20
+        && data.endDate is string && data.endDate.size() <= 20
+        && data.reason is string && data.reason.size() <= 500
+        && data.letterBody is string && data.letterBody.size() <= 4000
+        && data.status is string && data.status in ['Menunggu', 'Disetujui', 'Ditolak']
+        && data.createdAt is string && data.createdAt.size() <= 20
+        && isValidOptString(data, 'reviewedBy', 120)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidTelegramLog(data) {
+      return data.keys().hasAll(['id', 'studentId', 'studentName', 'kelas', 'chatId', 'statusType', 'message', 'deliveryStatus', 'sentAt', 'date', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'studentId', 'studentName', 'kelas', 'chatId', 'statusType', 'message', 'deliveryStatus', 'sentAt', 'date', 'updatedAt'])
+        && isValidId(data.id)
+        && data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && isValidClass(data.kelas)
+        && data.chatId is string && data.chatId.size() <= 60
+        && isValidAttendanceStatus(data.statusType)
+        && data.message is string && data.message.size() <= 2000
+        && data.deliveryStatus is string && data.deliveryStatus in ['Terkirim', 'Simulasi', 'Gagal']
+        && data.sentAt is string && data.sentAt.size() <= 20
+        && data.date is string && data.date.size() <= 20
+        && data.updatedAt == request.time;
+    }
+
+    // Connection test sentinel
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // App metadata (profile & bootstrap sentinel)
+    match /app_meta/{docId} {
+      allow get: if isValidId(docId) && docId in ['profile', 'bootstrap'];
+      allow create, update: if isValidId(docId) && (
+        (docId == 'profile' && isValidSchoolProfile(incoming())) ||
+        (docId == 'bootstrap' && isValidBootstrapDoc(incoming())) ||
+        isBootstrappedAdmin()
+      );
+      allow delete: if isBootstrappedAdmin();
+    }
+
+    // School configuration docs (schedule, telegram, templates)
+    match /school_settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId in ['schedule', 'telegram', 'templates'];
+      allow create, update: if isValidId(settingId) && (
+        (settingId == 'schedule' && isValidScheduleSettings(incoming())) ||
+        (settingId == 'telegram' && isValidTelegramSettings(incoming())) ||
+        (settingId == 'templates' && isValidMessageTemplatesDoc(incoming())) ||
+        isBootstrappedAdmin()
+      );
+      allow delete: if isBootstrappedAdmin();
+    }
+
+    // Staff accounts (Admin, Guru, Pos Scan, Kepsek) synced across laptop/tablet/HP
+    match /staff_accounts/{accountId} {
+      allow get: if isValidId(accountId);
+      allow list: if resource.data.role in ['admin', 'guru', 'pos', 'kepsek'];
+      allow create: if isValidId(accountId) && isValidStaffAccount(incoming()) && incoming().id == accountId;
+      allow update: if isValidId(accountId) && isValidStaffAccount(incoming()) && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'password', 'name', 'nip', 'role', 'assignedClass', 'active', 'updatedAt']);
+      allow delete: if isValidId(accountId);
+    }
+
+    // Student records & parent NIS login credentials synced across laptop/tablet/HP
+    match /students/{studentId} {
+      allow get: if isValidId(studentId);
+      allow list: if resource.data.kelas in ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
+      allow create: if isValidId(studentId) && isValidStudent(incoming()) && incoming().id == studentId;
+      allow update: if isValidId(studentId) && isValidStudent(incoming()) && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nis', 'name', 'kelas', 'gender', 'parentName', 'telegramChatId', 'codeMode', 'cardThemeIndex', 'status', 'graduatedAt', 'graduatedFromClass', 'lastPromotionStatus', 'updatedAt']);
+      allow delete: if isValidId(studentId);
+    }
+
+    // Attendance records synced across scanner, teacher, principal, and parent devices
+    match /attendance/{recordId} {
+      allow get: if isValidId(recordId);
+      allow list: if resource.data.kelas in ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
+      allow create: if isValidId(recordId) && isValidAttendanceRecord(incoming()) && incoming().id == recordId;
+      allow update: if isValidId(recordId) && isValidAttendanceRecord(incoming()) && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['timeIn', 'timeOut', 'status', 'scanMethod', 'note', 'timestamp', 'updatedAt']);
+      allow delete: if isValidId(recordId);
+    }
+
+    // Parent leave requests synced across parent, teacher, admin, and principal devices
+    match /leave_requests/{leaveId} {
+      allow get: if isValidId(leaveId);
+      allow list: if resource.data.status in ['Menunggu', 'Disetujui', 'Ditolak'];
+      allow create: if isValidId(leaveId) && isValidLeaveRequest(incoming()) && incoming().id == leaveId;
+      allow update: if isValidId(leaveId) && isValidLeaveRequest(incoming()) && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'updatedAt']);
+      allow delete: if isValidId(leaveId);
+    }
+
+    // Telegram notification logs
+    match /telegram_logs/{logId} {
+      allow get: if isValidId(logId);
+      allow list: if resource.data.deliveryStatus in ['Terkirim', 'Simulasi', 'Gagal'];
+      allow create: if isValidId(logId) && isValidTelegramLog(incoming()) && incoming().id == logId;
+      allow update: if isValidId(logId) && isValidTelegramLog(incoming()) && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['deliveryStatus', 'updatedAt']);
+      allow delete: if isValidId(logId);
+    }
+  }
+}

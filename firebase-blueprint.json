@@ -1,0 +1,212 @@
+{
+  "entities": {
+    "SchoolProfile": {
+      "title": "SchoolProfile",
+      "description": "Public school profile and letterhead metadata shared across devices (excluding large base64 images).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 240 },
+        "principalName": { "type": "string", "maxLength": 120 },
+        "principalNip": { "type": "string", "maxLength": 40 },
+        "npsn": { "type": "string", "maxLength": 30 },
+        "website": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "whatsapp": { "type": "string", "maxLength": 40 },
+        "telegram": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "address", "principalName", "principalNip", "npsn", "website", "phone", "whatsapp", "updatedAt"]
+    },
+    "ScheduleSettings": {
+      "title": "ScheduleSettings",
+      "description": "School check-in, late cutoff, and check-out schedule configuration.",
+      "type": "object",
+      "properties": {
+        "checkInStart": { "type": "string", "maxLength": 10, "pattern": "^\\d{2}:\\d{2}$" },
+        "lateCutoff": { "type": "string", "maxLength": 10, "pattern": "^\\d{2}:\\d{2}$" },
+        "checkOutStart": { "type": "string", "maxLength": 10, "pattern": "^\\d{2}:\\d{2}$" },
+        "activeScanMode": { "type": "string", "enum": ["auto", "masuk", "pulang"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["checkInStart", "lateCutoff", "checkOutStart", "activeScanMode", "updatedAt"]
+    },
+    "TelegramSettings": {
+      "title": "TelegramSettings",
+      "description": "Telegram Bot settings and notification schedule configuration.",
+      "type": "object",
+      "properties": {
+        "botToken": { "type": "string", "maxLength": 200 },
+        "botUsername": { "type": "string", "maxLength": 80 },
+        "autoSend": { "type": "boolean" },
+        "sendOnMasuk": { "type": "boolean" },
+        "sendOnPulang": { "type": "boolean" },
+        "sendOnLeaveApproval": { "type": "boolean" },
+        "scheduleMasuk": { "type": "string", "maxLength": 10 },
+        "schedulePulang": { "type": "string", "maxLength": 10 },
+        "scheduleRecap": { "type": "string", "maxLength": 10 },
+        "scheduleAlfa": { "type": "string", "maxLength": 10 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["botToken", "botUsername", "autoSend", "sendOnMasuk", "sendOnPulang", "sendOnLeaveApproval", "scheduleMasuk", "schedulePulang", "scheduleRecap", "scheduleAlfa", "updatedAt"]
+    },
+    "MessageTemplates": {
+      "title": "MessageTemplates",
+      "description": "Notification message templates keyed by attendance status.",
+      "type": "object",
+      "properties": {
+        "Hadir": { "type": "object" },
+        "Hadir Terlambat": { "type": "object" },
+        "Pulang": { "type": "object" },
+        "Ijin": { "type": "object" },
+        "Sakit": { "type": "object" },
+        "Alfa": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["Hadir", "Hadir Terlambat", "Pulang", "Ijin", "Sakit", "Alfa", "updatedAt"]
+    },
+    "StaffAccount": {
+      "title": "StaffAccount",
+      "description": "Admin, Guru, Pos Scanner, and Kepala Sekolah login accounts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "password": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nip": { "type": "string", "maxLength": 40 },
+        "role": { "type": "string", "enum": ["admin", "guru", "pos", "kepsek"] },
+        "assignedClass": { "type": "string", "maxLength": 10 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "username", "password", "name", "role", "active", "updatedAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Student records powering attendance scanning and Parent (Ortu) NIS login.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nis": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "kelas": { "type": "string", "enum": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"] },
+        "gender": { "type": "string", "enum": ["L", "P"] },
+        "parentName": { "type": "string", "maxLength": 120 },
+        "telegramChatId": { "type": "string", "maxLength": 60 },
+        "codeMode": { "type": "string", "enum": ["qr", "barcode", "both"] },
+        "cardThemeIndex": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["aktif", "alumni"] },
+        "graduatedAt": { "type": "string", "maxLength": 20 },
+        "graduatedFromClass": { "type": "string", "maxLength": 10 },
+        "lastPromotionStatus": { "type": "string", "enum": ["naik", "tidak_naik"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nis", "name", "kelas", "gender", "parentName", "telegramChatId", "codeMode", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily student attendance scan record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "nis": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "kelas": { "type": "string", "enum": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"] },
+        "date": { "type": "string", "maxLength": 20 },
+        "timeIn": { "type": "string", "maxLength": 20 },
+        "timeOut": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["Hadir", "Hadir Terlambat", "Ijin", "Sakit", "Alfa"] },
+        "scanMethod": { "type": "string", "enum": ["QR 2D", "Barcode 1D", "USB/Bluetooth", "Manual", "Surat Ortu"] },
+        "note": { "type": "string", "maxLength": 300 },
+        "timestamp": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "nis", "studentName", "kelas", "date", "timeIn", "timeOut", "status", "scanMethod", "timestamp", "updatedAt"]
+    },
+    "LeaveRequest": {
+      "title": "LeaveRequest",
+      "description": "Parent leave/sick request letter submitted to the school.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "nis": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "kelas": { "type": "string", "enum": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"] },
+        "parentName": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "enum": ["Ijin", "Sakit", "Kepentingan Keluarga"] },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "letterBody": { "type": "string", "maxLength": 4000 },
+        "status": { "type": "string", "enum": ["Menunggu", "Disetujui", "Ditolak"] },
+        "createdAt": { "type": "string", "maxLength": 20 },
+        "reviewedBy": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "nis", "studentName", "kelas", "parentName", "type", "startDate", "endDate", "reason", "letterBody", "status", "createdAt", "updatedAt"]
+    },
+    "TelegramLog": {
+      "title": "TelegramLog",
+      "description": "Log of attendance notifications dispatched to parents via Telegram.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "kelas": { "type": "string", "enum": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"] },
+        "chatId": { "type": "string", "maxLength": 60 },
+        "statusType": { "type": "string", "enum": ["Hadir", "Hadir Terlambat", "Ijin", "Sakit", "Alfa"] },
+        "message": { "type": "string", "maxLength": 2000 },
+        "deliveryStatus": { "type": "string", "enum": ["Terkirim", "Simulasi", "Gagal"] },
+        "sentAt": { "type": "string", "maxLength": 20 },
+        "date": { "type": "string", "maxLength": 20 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "studentName", "kelas", "chatId", "statusType", "message", "deliveryStatus", "sentAt", "date", "updatedAt"]
+    },
+    "CloudBootstrap": {
+      "title": "CloudBootstrap",
+      "description": "Sentinel doc marking that initial migration to Firestore has completed.",
+      "type": "object",
+      "properties": {
+        "initialized": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["initialized", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/app_meta/{docId}": {
+      "schema": { "$ref": "#/entities/SchoolProfile" },
+      "description": "Stores shared school profile (docId='profile') and bootstrap sentinel (docId='bootstrap')."
+    },
+    "/school_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/ScheduleSettings" },
+      "description": "Stores schedule, telegram, and templates documents."
+    },
+    "/staff_accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/StaffAccount" },
+      "description": "Stores Admin, Guru, Pos Scan, and Kepala Sekolah login accounts."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Stores student profiles and active/alumni NIS credentials for Parent login."
+    },
+    "/attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Stores daily student attendance check-in/check-out records."
+    },
+    "/leave_requests/{leaveId}": {
+      "schema": { "$ref": "#/entities/LeaveRequest" },
+      "description": "Stores leave/sick request letters submitted by parents or admins."
+    },
+    "/telegram_logs/{logId}": {
+      "schema": { "$ref": "#/entities/TelegramLog" },
+      "description": "Stores dispatched Telegram notification logs."
+    }
+  }
+}
