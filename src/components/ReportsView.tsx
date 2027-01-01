@@ -14,6 +14,7 @@ import {
 } from '../types';
 import { formatLocalDate } from '../data/seedData';
 import {
+  buildMonthlyMatrixData,
   buildReportHtml,
   downloadReportPdfA4,
   exportReportExcel,
@@ -95,12 +96,35 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ state, currentUser }) 
 
   const periodLabel = PERIOD_LABELS.find((p) => p.id === period)?.label || period;
   const classLabel = classFilter === 'all' ? 'Seluruh Kelas (1–12)' : `Kelas ${classFilter}`;
-  const reportTitle = `Laporan Presensi ${periodLabel}`;
+  const selectedMonthYear = selectedDate.slice(0, 7);
+
+  const monthlyMatrix = useMemo(() => {
+    if (period !== 'bulanan') return undefined;
+    const effectiveClassFilter =
+      currentUser.role === 'guru' && currentUser.assignedClass
+        ? currentUser.assignedClass
+        : classFilter;
+    return buildMonthlyMatrixData({
+      students: state.students,
+      records: state.attendance,
+      monthYear: selectedMonthYear,
+      classFilter: effectiveClassFilter,
+      onlyStudentId: currentUser.role === 'ortu' ? currentUser.studentId : undefined,
+    });
+  }, [period, state.students, state.attendance, selectedMonthYear, classFilter, currentUser]);
+
+  const reportTitle =
+    period === 'bulanan' && monthlyMatrix
+      ? monthlyMatrix.titleLine
+      : `Laporan Presensi ${periodLabel}`;
   const reportSubtitle =
     currentUser.role === 'ortu'
-      ? `Rekap Kehadiran Ananda · ${classLabel} · Tahun ${selectedYear}`
-      : `${classLabel} · ${state.profile.name} · Tahun ${selectedYear}`;
-  const filename = `laporan-presensi-${period}-${classFilter}`;
+      ? `Rekap Kehadiran Ananda · ${classLabel} · Tahun ${period === 'bulanan' && monthlyMatrix ? monthlyMatrix.year : selectedYear}`
+      : `${classLabel} · ${state.profile.name} · ${period === 'bulanan' && monthlyMatrix ? monthlyMatrix.monthLabel : `Tahun ${selectedYear}`}`;
+  const filename =
+    period === 'bulanan'
+      ? `laporan-presensi-bulanan-${selectedMonthYear}-${classFilter}`
+      : `laporan-presensi-${period}-${classFilter}`;
 
   // Automatically resolve Wali Kelas assigned to the selected class
   const assignedTeacher = useMemo(() => {
@@ -132,6 +156,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ state, currentUser }) 
       showTeacherSignature,
       teacherName: assignedTeacherName,
       teacherNip: assignedTeacherNip,
+      monthlyMatrix,
     });
   }, [
     showPrintPreview,
@@ -146,6 +171,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ state, currentUser }) 
     showTeacherSignature,
     assignedTeacherName,
     assignedTeacherNip,
+    monthlyMatrix,
   ]);
 
   const handlePrintDialog = () => {
@@ -161,6 +187,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ state, currentUser }) 
       showTeacherSignature,
       teacherName: assignedTeacherName,
       teacherNip: assignedTeacherNip,
+      monthlyMatrix,
     });
     setPdfNotice('Dialog cetak dibuka. Jika browser pratinjau memblokir popup cetak, gunakan tombol "Download PDF (A4)".');
     setTimeout(() => setPdfNotice(''), 6000);
@@ -183,6 +210,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ state, currentUser }) 
         teacherName: assignedTeacherName,
         teacherNip: assignedTeacherNip,
         filename,
+        monthlyMatrix,
       });
       setPdfNotice(`File PDF A4 (${printOrientation === 'portrait' ? 'Potret' : 'Lanskap'}) berhasil diunduh.`);
       setTimeout(() => setPdfNotice(''), 5000);
@@ -214,6 +242,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ state, currentUser }) 
             type="button"
             onClick={() => {
               setPdfNotice('');
+              if (period === 'bulanan') {
+                setPrintOrientation('landscape');
+              }
               setShowPrintPreview(true);
             }}
             className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap"
@@ -236,6 +267,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ state, currentUser }) 
                   printedBy: currentUser.name,
                   teacherName: assignedTeacherName,
                   teacherNip: assignedTeacherNip,
+                  monthlyMatrix,
                 })
               }
               className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap"
@@ -253,13 +285,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ state, currentUser }) 
                 records: filteredRecords,
                 profile: state.profile,
                 filename,
-                orientation: printOrientation,
+                orientation: period === 'bulanan' ? 'landscape' : printOrientation,
                 classLabel,
                 periodLabel,
                 printedBy: currentUser.name,
                 showTeacherSignature,
                 teacherName: assignedTeacherName,
                 teacherNip: assignedTeacherNip,
+                monthlyMatrix,
               })
             }
             className="px-4 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
@@ -304,13 +337,29 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ state, currentUser }) 
             </div>
           )}
 
-          {(period === 'harian' || period === 'mingguan' || period === 'bulanan') && (
+          {(period === 'harian' || period === 'mingguan') && (
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-slate-600">Tanggal Acuan:</span>
               <input
                 type="date"
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
+                className="px-3 py-2 rounded-xl bg-[#F8FAFC] border border-slate-200 text-xs font-semibold text-slate-700"
+              />
+            </div>
+          )}
+
+          {period === 'bulanan' && (
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-slate-600">Bulan:</span>
+              <input
+                type="month"
+                value={selectedMonthYear}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    setSelectedDate(`${e.target.value}-01`);
+                  }
+                }}
                 className="px-3 py-2 rounded-xl bg-[#F8FAFC] border border-slate-200 text-xs font-semibold text-slate-700"
               />
             </div>
@@ -348,70 +397,256 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ state, currentUser }) 
       </div>
 
       {/* Data Table */}
-      <div className="bg-white rounded-3xl p-6 shadow-[0_8px_24px_-10px_rgba(15,23,42,0.08)]">
-        <div className="mb-4 flex items-center justify-between">
-          <div>
-            <h2 className="text-lg font-bold text-[#0F172A]">{reportTitle}</h2>
-            <p className="text-xs text-slate-500 mt-0.5">{reportSubtitle}</p>
-          </div>
-          <span className="text-xs text-slate-500 tabular-nums">{filteredRecords.length} baris</span>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
-                <th className="py-3 pr-2">Tanggal</th>
-                <th className="py-3 px-2">NIS</th>
-                <th className="py-3 px-2">Nama Siswa</th>
-                <th className="py-3 px-2">Kelas</th>
-                <th className="py-3 px-2">Masuk</th>
-                <th className="py-3 px-2">Pulang</th>
-                <th className="py-3 px-2">Status</th>
-                <th className="py-3 pl-2">Metode</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {filteredRecords.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400 text-sm">
-                    Belum ada data presensi pada rentang filter yang dipilih.
-                  </td>
-                </tr>
+      {period === 'bulanan' && monthlyMatrix ? (
+        <div className="bg-white rounded-3xl p-5 sm:p-7 shadow-[0_8px_24px_-10px_rgba(15,23,42,0.08)]">
+          {/* Kop Laporan Bulanan */}
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pb-5">
+            <div className="w-16 h-16 shrink-0 flex items-center justify-center overflow-hidden rounded-xl">
+              {state.profile.logoUrl ? (
+                <img
+                  src={state.profile.logoUrl}
+                  alt="Logo Sekolah"
+                  className="w-16 h-16 object-contain"
+                />
               ) : (
-                filteredRecords.map((r) => (
-                  <tr key={r.id} className="hover:bg-slate-50/70">
-                    <td className="py-3 pr-2 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">{r.date}</td>
-                    <td className="py-3 px-2 font-mono text-xs text-slate-600 tabular-nums">{r.nis}</td>
-                    <td className="py-3 px-2 font-semibold text-[#0F172A]">{r.studentName}</td>
-                    <td className="py-3 px-2 text-slate-600 whitespace-nowrap">Kelas {r.kelas}</td>
-                    <td className="py-3 px-2 font-mono text-xs text-slate-700 tabular-nums">{r.timeIn || '-'}</td>
-                    <td className="py-3 px-2 font-mono text-xs text-slate-700 tabular-nums">{r.timeOut || '-'}</td>
-                    <td className="py-3 px-2">
-                      <span
-                        className={`text-xs font-semibold ${
-                          r.status === 'Hadir'
-                            ? 'text-emerald-600'
-                            : r.status === 'Hadir Terlambat'
-                            ? 'text-amber-600'
-                            : r.status === 'Ijin'
-                            ? 'text-blue-600'
-                            : r.status === 'Sakit'
-                            ? 'text-violet-600'
-                            : 'text-rose-600'
-                        }`}
-                      >
-                        {r.status}
-                      </span>
-                    </td>
-                    <td className="py-3 pl-2 text-xs text-slate-500 whitespace-nowrap">{r.scanMethod}</td>
-                  </tr>
-                ))
+                <div className="w-14 h-14 rounded-xl bg-[#0F172A] text-amber-300 font-bold text-sm flex items-center justify-center">
+                  SG
+                </div>
               )}
-            </tbody>
-          </table>
+            </div>
+            <div className="text-center">
+              <div className="text-xs uppercase tracking-wide text-slate-500 font-medium">
+                Sistem Presensi Siswa · NPSN {state.profile.npsn}
+              </div>
+              <h2 className="text-xl font-bold text-[#0F172A] uppercase tracking-tight mt-0.5">
+                {state.profile.name}
+              </h2>
+              <div className="text-xs text-slate-500 mt-0.5">
+                {state.profile.address}
+                {state.profile.phone ? ` | Telp: ${state.profile.phone}` : ''}
+                {state.profile.whatsapp ? ` | WA: ${state.profile.whatsapp}` : ''}
+                {state.profile.telegram?.trim() ? ` | TG: ${state.profile.telegram.trim()}` : ''}
+              </div>
+              <div className="text-sm sm:text-[15px] text-[#0F172A] mt-2 font-medium">
+                {monthlyMatrix.titleLine}
+              </div>
+            </div>
+          </div>
+
+          {/* Tabel Rekapitulasi Kehadiran Bulanan */}
+          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <table className="w-full border-collapse text-xs min-w-[980px]">
+              <thead>
+                <tr className="bg-[#F8FAFC] text-[#0F172A]">
+                  <th
+                    rowSpan={2}
+                    className="border border-slate-200 px-2 py-2.5 text-center font-bold w-10"
+                  >
+                    No
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="border border-slate-200 px-2.5 py-2.5 text-center font-bold w-20"
+                  >
+                    NIS
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="border border-slate-200 px-3 py-2.5 text-left font-bold min-w-[210px]"
+                  >
+                    Nama Murid
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="border border-slate-200 px-2 py-2.5 text-center font-bold w-11"
+                  >
+                    L/P
+                  </th>
+                  <th
+                    colSpan={monthlyMatrix.daysInMonth}
+                    className="border border-slate-200 px-2 py-2 text-center font-bold"
+                  >
+                    Tanggal ({monthlyMatrix.monthLabel})
+                  </th>
+                  <th
+                    colSpan={5}
+                    className="border border-slate-200 px-2 py-2 text-center font-bold"
+                  >
+                    Rekap
+                  </th>
+                </tr>
+                <tr className="bg-[#F8FAFC] text-[#0F172A]">
+                  {Array.from({ length: monthlyMatrix.daysInMonth }, (_, i) => (
+                    <th
+                      key={i + 1}
+                      className="border border-slate-200 px-0.5 py-1.5 text-center font-bold tabular-nums w-6 min-w-[24px]"
+                    >
+                      {i + 1}
+                    </th>
+                  ))}
+                  <th className="border border-slate-200 px-1.5 py-1.5 text-center font-bold text-emerald-700 w-8 min-w-[28px]">
+                    H
+                  </th>
+                  <th className="border border-slate-200 px-1.5 py-1.5 text-center font-bold text-amber-500 w-8 min-w-[28px]">
+                    T
+                  </th>
+                  <th className="border border-slate-200 px-1.5 py-1.5 text-center font-bold text-blue-600 w-8 min-w-[28px]">
+                    I
+                  </th>
+                  <th className="border border-slate-200 px-1.5 py-1.5 text-center font-bold text-violet-600 w-8 min-w-[28px]">
+                    S
+                  </th>
+                  <th className="border border-slate-200 px-1.5 py-1.5 text-center font-bold text-rose-600 w-8 min-w-[28px]">
+                    A
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {monthlyMatrix.rows.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={4 + monthlyMatrix.daysInMonth + 5}
+                      className="py-12 text-center text-slate-400 text-sm"
+                    >
+                      Belum ada data murid aktif pada kelas yang dipilih.
+                    </td>
+                  </tr>
+                ) : (
+                  monthlyMatrix.rows.map((row, idx) => (
+                    <tr key={row.studentId} className="hover:bg-slate-50/70">
+                      <td className="border border-slate-200 px-2 py-2 text-center text-slate-600 tabular-nums">
+                        {idx + 1}
+                      </td>
+                      <td className="border border-slate-200 px-2.5 py-2 text-center text-slate-600 tabular-nums whitespace-nowrap">
+                        {row.nis}
+                      </td>
+                      <td className="border border-slate-200 px-3 py-2 font-medium text-[#0F172A] whitespace-nowrap">
+                        {row.name.toUpperCase()}
+                      </td>
+                      <td className="border border-slate-200 px-2 py-2 text-center text-slate-700">
+                        {row.gender}
+                      </td>
+                      {row.days.map((code, dayIdx) => (
+                        <td
+                          key={dayIdx}
+                          className={`border border-slate-200 px-0.5 py-2 text-center tabular-nums ${
+                            code === 'H'
+                              ? 'text-emerald-700 font-bold'
+                              : code === 'T'
+                              ? 'text-amber-500 font-bold'
+                              : code === 'I'
+                              ? 'text-blue-600 font-bold'
+                              : code === 'S'
+                              ? 'text-violet-600 font-bold'
+                              : code === 'A'
+                              ? 'text-rose-600 font-bold'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {code}
+                        </td>
+                      ))}
+                      <td className="border border-slate-200 px-1.5 py-2 text-center font-bold text-emerald-700 tabular-nums">
+                        {row.totals.H}
+                      </td>
+                      <td className="border border-slate-200 px-1.5 py-2 text-center font-bold text-amber-500 tabular-nums">
+                        {row.totals.T}
+                      </td>
+                      <td className="border border-slate-200 px-1.5 py-2 text-center font-bold text-blue-600 tabular-nums">
+                        {row.totals.I}
+                      </td>
+                      <td className="border border-slate-200 px-1.5 py-2 text-center font-bold text-violet-600 tabular-nums">
+                        {row.totals.S}
+                      </td>
+                      <td className="border border-slate-200 px-1.5 py-2 text-center font-bold text-rose-600 tabular-nums">
+                        {row.totals.A}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-semibold text-slate-600">Keterangan:</span>
+              <span><strong className="text-emerald-700">H</strong> = Hadir</span>
+              <span><strong className="text-amber-500">T</strong> = Terlambat</span>
+              <span><strong className="text-blue-600">I</strong> = Ijin</span>
+              <span><strong className="text-violet-600">S</strong> = Sakit</span>
+              <span><strong className="text-rose-600">A</strong> = Alfa</span>
+              <span><strong className="text-slate-400">-</strong> = Belum ada catatan</span>
+            </div>
+            <span className="tabular-nums">{monthlyMatrix.rows.length} murid</span>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="bg-white rounded-3xl p-6 shadow-[0_8px_24px_-10px_rgba(15,23,42,0.08)]">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-bold text-[#0F172A]">{reportTitle}</h2>
+              <p className="text-xs text-slate-500 mt-0.5">{reportSubtitle}</p>
+            </div>
+            <span className="text-xs text-slate-500 tabular-nums">{filteredRecords.length} baris</span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                  <th className="py-3 pr-2">Tanggal</th>
+                  <th className="py-3 px-2">NIS</th>
+                  <th className="py-3 px-2">Nama Siswa</th>
+                  <th className="py-3 px-2">Kelas</th>
+                  <th className="py-3 px-2">Masuk</th>
+                  <th className="py-3 px-2">Pulang</th>
+                  <th className="py-3 px-2">Status</th>
+                  <th className="py-3 pl-2">Metode</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {filteredRecords.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-12 text-center text-slate-400 text-sm">
+                      Belum ada data presensi pada rentang filter yang dipilih.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredRecords.map((r) => (
+                    <tr key={r.id} className="hover:bg-slate-50/70">
+                      <td className="py-3 pr-2 font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">{r.date}</td>
+                      <td className="py-3 px-2 font-mono text-xs text-slate-600 tabular-nums">{r.nis}</td>
+                      <td className="py-3 px-2 font-semibold text-[#0F172A]">{r.studentName}</td>
+                      <td className="py-3 px-2 text-slate-600 whitespace-nowrap">Kelas {r.kelas}</td>
+                      <td className="py-3 px-2 font-mono text-xs text-slate-700 tabular-nums">{r.timeIn || '-'}</td>
+                      <td className="py-3 px-2 font-mono text-xs text-slate-700 tabular-nums">{r.timeOut || '-'}</td>
+                      <td className="py-3 px-2">
+                        <span
+                          className={`text-xs font-semibold ${
+                            r.status === 'Hadir'
+                              ? 'text-emerald-600'
+                              : r.status === 'Hadir Terlambat'
+                              ? 'text-amber-600'
+                              : r.status === 'Ijin'
+                              ? 'text-blue-600'
+                              : r.status === 'Sakit'
+                              ? 'text-violet-600'
+                              : 'text-rose-600'
+                          }`}
+                        >
+                          {r.status}
+                        </span>
+                      </td>
+                      <td className="py-3 pl-2 text-xs text-slate-500 whitespace-nowrap">{r.scanMethod}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Modal Pratinjau Cetak Kertas A4 Presisi */}
       {showPrintPreview && (

@@ -5,6 +5,198 @@ import { formatIndoDate } from '../data/seedData';
 
 export type PageOrientation = 'portrait' | 'landscape';
 
+export type AttendanceDayCode = 'H' | 'T' | 'I' | 'S' | 'A' | '-';
+
+export interface MonthlyMatrixRow {
+  studentId: string;
+  nis: string;
+  name: string;
+  kelas: string;
+  gender: 'L' | 'P';
+  days: AttendanceDayCode[]; // index 0 = day 1
+  totals: {
+    H: number;
+    T: number;
+    I: number;
+    S: number;
+    A: number;
+  };
+}
+
+export interface MonthlyMatrixData {
+  year: number;
+  month: number; // 1..12
+  monthName: string;
+  monthLabel: string; // e.g. "Januari 2027"
+  daysInMonth: number;
+  classHeading: string; // e.g. "KELAS VI" or "SELURUH KELAS"
+  titleLine: string; // e.g. "LAPORAN REKAPITULASI KEHADIRAN MURID — KELAS VI (Januari 2027)"
+  rows: MonthlyMatrixRow[];
+}
+
+const INDO_MONTH_NAMES = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+const ROMAN_CLASSES: Record<string, string> = {
+  '1': 'I',
+  '2': 'II',
+  '3': 'III',
+  '4': 'IV',
+  '5': 'V',
+  '6': 'VI',
+  '7': 'VII',
+  '8': 'VIII',
+  '9': 'IX',
+  '10': 'X',
+  '11': 'XI',
+  '12': 'XII',
+};
+
+export function toRomanClass(kelas: string): string {
+  return ROMAN_CLASSES[String(kelas)] || String(kelas);
+}
+
+export function statusToDayCode(status: AttendanceRecord['status']): AttendanceDayCode {
+  if (status === 'Hadir') return 'H';
+  if (status === 'Hadir Terlambat') return 'T';
+  if (status === 'Ijin') return 'I';
+  if (status === 'Sakit') return 'S';
+  if (status === 'Alfa') return 'A';
+  return '-';
+}
+
+export function buildMonthlyMatrixData(params: {
+  students: Student[];
+  records: AttendanceRecord[];
+  monthYear: string; // YYYY-MM
+  classFilter: string;
+  onlyStudentId?: string;
+}): MonthlyMatrixData {
+  const { students, records, monthYear, classFilter, onlyStudentId } = params;
+  const fallbackDate = new Date();
+  const match = /^(\d{4})-(\d{2})$/.exec(monthYear || '');
+  const year = match ? Number(match[1]) : fallbackDate.getFullYear();
+  const month = match ? Math.min(12, Math.max(1, Number(match[2]))) : fallbackDate.getMonth() + 1;
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const monthName = INDO_MONTH_NAMES[month - 1] || 'Januari';
+  const monthLabel = `${monthName} ${year}`;
+  const monthPrefix = `${year}-${String(month).padStart(2, '0')}`;
+
+  const classHeading =
+    classFilter === 'all' ? 'SELURUH KELAS' : `KELAS ${toRomanClass(classFilter)}`;
+  const titleLine = `LAPORAN REKAPITULASI KEHADIRAN MURID — ${classHeading} (${monthLabel})`;
+
+  // Map student info from active students + any student present in this month's records
+  const studentMap = new Map<string, { studentId: string; nis: string; name: string; kelas: string; gender: 'L' | 'P' }>();
+
+  for (const s of students) {
+    if (s.status === 'alumni') continue;
+    if (onlyStudentId && s.id !== onlyStudentId) continue;
+    if (classFilter !== 'all' && s.kelas !== classFilter) continue;
+    studentMap.set(s.id, {
+      studentId: s.id,
+      nis: s.nis,
+      name: s.name,
+      kelas: s.kelas,
+      gender: s.gender === 'P' ? 'P' : 'L',
+    });
+  }
+
+  // Index latest attendance record per (studentId, date)
+  const recordByStudentDate = new Map<string, AttendanceRecord>();
+  for (const r of records) {
+    if (!r.date.startsWith(monthPrefix)) continue;
+    if (onlyStudentId && r.studentId !== onlyStudentId) continue;
+    if (classFilter !== 'all' && r.kelas !== classFilter) continue;
+
+    if (!studentMap.has(r.studentId)) {
+      const matchedStu = students.find((s) => s.id === r.studentId);
+      studentMap.set(r.studentId, {
+        studentId: r.studentId,
+        nis: r.nis,
+        name: r.studentName,
+        kelas: r.kelas,
+        gender: matchedStu?.gender === 'P' ? 'P' : 'L',
+      });
+    }
+
+    const key = `${r.studentId}__${r.date}`;
+    const prev = recordByStudentDate.get(key);
+    if (!prev || r.timestamp >= prev.timestamp) {
+      recordByStudentDate.set(key, r);
+    }
+  }
+
+  const orderedStudents = Array.from(studentMap.values()).sort((a, b) => {
+    const ka = Number(a.kelas) || 0;
+    const kb = Number(b.kelas) || 0;
+    if (ka !== kb) return ka - kb;
+    return a.name.localeCompare(b.name, 'id', { sensitivity: 'base' });
+  });
+
+  const rows: MonthlyMatrixRow[] = orderedStudents.map((stu) => {
+    const days: AttendanceDayCode[] = [];
+    const totals = { H: 0, T: 0, I: 0, S: 0, A: 0 };
+
+    for (let d = 1; d <= daysInMonth; d += 1) {
+      const dateStr = `${monthPrefix}-${String(d).padStart(2, '0')}`;
+      const rec = recordByStudentDate.get(`${stu.studentId}__${dateStr}`);
+      const code: AttendanceDayCode = rec ? statusToDayCode(rec.status) : '-';
+      days.push(code);
+      if (code !== '-') {
+        totals[code] += 1;
+      }
+    }
+
+    return {
+      ...stu,
+      days,
+      totals,
+    };
+  });
+
+  return {
+    year,
+    month,
+    monthName,
+    monthLabel,
+    daysInMonth,
+    classHeading,
+    titleLine,
+    rows,
+  };
+}
+
+function getDayCodeColor(code: string): string {
+  if (code === 'H') return '#047857';
+  if (code === 'T') return '#D97706';
+  if (code === 'I') return '#2563EB';
+  if (code === 'S') return '#7C3AED';
+  if (code === 'A') return '#E11D48';
+  return '#64748B';
+}
+
+function getDayCodeRgb(code: string): [number, number, number] {
+  if (code === 'H') return [4, 120, 87];
+  if (code === 'T') return [217, 119, 6];
+  if (code === 'I') return [37, 99, 235];
+  if (code === 'S') return [124, 58, 237];
+  if (code === 'A') return [225, 29, 72];
+  return [100, 116, 139];
+}
+
 export interface ReportExportParams {
   title: string;
   subtitle: string;
@@ -18,6 +210,7 @@ export interface ReportExportParams {
   teacherName?: string;
   teacherNip?: string;
   filename?: string;
+  monthlyMatrix?: MonthlyMatrixData;
 }
 
 function escapeHtml(text: string): string {
@@ -106,6 +299,7 @@ export async function downloadReportPdfA4(params: ReportExportParams): Promise<v
     teacherName = '',
     teacherNip = '',
     filename = 'laporan-presensi-a4',
+    monthlyMatrix,
   } = params;
 
   const isLandscape = orientation === 'landscape';
@@ -196,147 +390,281 @@ export async function downloadReportPdfA4(params: ReportExportParams): Promise<v
   // --- JUDUL LAPORAN ---
   y += 7;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11.5);
+  doc.setFontSize(monthlyMatrix ? 10.5 : 11.5);
   doc.setTextColor(15, 23, 42);
-  const titleUpper = title.toUpperCase();
+  const titleUpper = monthlyMatrix ? monthlyMatrix.titleLine : title.toUpperCase();
   doc.text(titleUpper, centerX, y, { align: 'center' });
   const titleW = doc.getTextWidth(titleUpper);
-  doc.setLineWidth(0.35);
-  doc.line(centerX - titleW / 2, y + 1, centerX + titleW / 2, y + 1);
+  if (!monthlyMatrix) {
+    doc.setLineWidth(0.35);
+    doc.line(centerX - titleW / 2, y + 1, centerX + titleW / 2, y + 1);
+  }
 
   y += 5;
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(71, 85, 105);
-  doc.text(subtitle, centerX, y, { align: 'center' });
-
-  // --- METADATA ---
-  y += 6.5;
   doc.setFontSize(8.2);
-  doc.setTextColor(15, 23, 42);
-  const col2X = marginX + contentW * 0.54;
-  doc.setFont('helvetica', 'bold');
-  doc.text('Periode', marginX, y);
-  doc.text('Tanggal Cetak', col2X, y);
-  doc.setFont('helvetica', 'normal');
-  doc.text(`: ${periodLabel}`, marginX + 22, y);
-  doc.text(`: ${printDate}`, col2X + 24, y);
+  doc.setTextColor(71, 85, 105);
+  doc.text(monthlyMatrix ? `${profile.address}${profile.phone ? ` | Telp: ${profile.phone}` : ''}` : subtitle, centerX, y, { align: 'center' });
 
-  y += 4.5;
-  doc.setFont('helvetica', 'bold');
-  doc.text('Kelas', marginX, y);
-  doc.text('Dicetak Oleh', col2X, y);
-  doc.setFont('helvetica', 'normal');
-  doc.text(`: ${classLabel}`, marginX + 22, y);
-  doc.text(`: ${printedBy}`, col2X + 24, y);
+  if (monthlyMatrix) {
+    // --- TABEL MATRIKS PRESENSI BULANAN (1..daysInMonth + H T I S A) ---
+    y += 5.5;
+    const days = Array.from({ length: monthlyMatrix.daysInMonth }, (_, i) => String(i + 1));
+    const totalCols = 4 + monthlyMatrix.daysInMonth + 5;
+    const fixedNoW = 6.5;
+    const fixedNisW = isLandscape ? 14 : 11;
+    const fixedNameW = isLandscape ? 46 : 32;
+    const fixedLpW = 6.5;
+    const fixedRecapW = isLandscape ? 6.5 : 4.6;
+    const remainingW = Math.max(
+      contentW - fixedNoW - fixedNisW - fixedNameW - fixedLpW - fixedRecapW * 5,
+      monthlyMatrix.daysInMonth * 3,
+    );
+    const dayColW = remainingW / monthlyMatrix.daysInMonth;
 
-  // --- RINGKASAN STATISTIK ---
-  y += 4.5;
-  const hadir = records.filter((r) => r.status === 'Hadir').length;
-  const terlambat = records.filter((r) => r.status === 'Hadir Terlambat').length;
-  const ijin = records.filter((r) => r.status === 'Ijin').length;
-  const sakit = records.filter((r) => r.status === 'Sakit').length;
-  const alfa = records.filter((r) => r.status === 'Alfa').length;
-  const pctHadir = records.length > 0 ? Math.round(((hadir + terlambat) / records.length) * 100) : 0;
+    const matrixHead: Array<Array<string | { content: string; rowSpan?: number; colSpan?: number; styles?: Record<string, unknown> }>> = [
+      [
+        { content: 'No', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+        { content: 'NIS', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+        { content: 'Nama Murid', rowSpan: 2, styles: { halign: 'left', valign: 'middle' } },
+        { content: 'L/P', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+        { content: `Tanggal (${monthlyMatrix.monthLabel})`, colSpan: monthlyMatrix.daysInMonth, styles: { halign: 'center', valign: 'middle' } },
+        { content: 'Rekap', colSpan: 5, styles: { halign: 'center', valign: 'middle' } },
+      ],
+      [
+        ...days,
+        { content: 'H', styles: { textColor: [4, 120, 87], halign: 'center' } },
+        { content: 'T', styles: { textColor: [217, 119, 6], halign: 'center' } },
+        { content: 'I', styles: { textColor: [37, 99, 235], halign: 'center' } },
+        { content: 'S', styles: { textColor: [124, 58, 237], halign: 'center' } },
+        { content: 'A', styles: { textColor: [225, 29, 72], halign: 'center' } },
+      ],
+    ];
 
-  const summaryItems: { label: string; value: string; color: [number, number, number] }[] = [
-    { label: 'TOTAL DATA', value: String(records.length), color: [15, 23, 42] },
-    { label: 'HADIR', value: String(hadir), color: [4, 120, 87] },
-    { label: 'TERLAMBAT', value: String(terlambat), color: [180, 83, 9] },
-    { label: 'IJIN', value: String(ijin), color: [29, 78, 216] },
-    { label: 'SAKIT', value: String(sakit), color: [109, 40, 217] },
-    { label: 'ALFA', value: String(alfa), color: [190, 18, 60] },
-    { label: 'KEHADIRAN', value: `${pctHadir}%`, color: [22, 44, 117] },
-  ];
+    const matrixBody =
+      monthlyMatrix.rows.length > 0
+        ? monthlyMatrix.rows.map((row, idx) => [
+            String(idx + 1),
+            row.nis,
+            row.name.toUpperCase(),
+            row.gender,
+            ...row.days,
+            String(row.totals.H),
+            String(row.totals.T),
+            String(row.totals.I),
+            String(row.totals.S),
+            String(row.totals.A),
+          ])
+        : [
+            [
+              {
+                content: 'Belum ada data murid aktif pada kelas yang dipilih.',
+                colSpan: totalCols,
+                styles: { halign: 'center', fontStyle: 'italic', textColor: [100, 116, 139] },
+              },
+            ] as unknown as string[],
+          ];
 
-  const boxW = contentW / summaryItems.length;
-  const boxH = 12.5;
-  summaryItems.forEach((item, idx) => {
-    const x = marginX + idx * boxW;
-    doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(203, 213, 225);
-    doc.setLineWidth(0.25);
-    doc.rect(x, y, boxW, boxH, 'FD');
+    const columnStyles: Record<number, { cellWidth: number; halign?: 'left' | 'center' | 'right'; fontStyle?: 'normal' | 'bold' }> = {
+      0: { cellWidth: fixedNoW, halign: 'center' },
+      1: { cellWidth: fixedNisW, halign: 'center' },
+      2: { cellWidth: fixedNameW, halign: 'left', fontStyle: 'bold' },
+      3: { cellWidth: fixedLpW, halign: 'center' },
+    };
+    for (let i = 0; i < monthlyMatrix.daysInMonth; i += 1) {
+      columnStyles[4 + i] = { cellWidth: dayColW, halign: 'center' };
+    }
+    const recapStart = 4 + monthlyMatrix.daysInMonth;
+    for (let i = 0; i < 5; i += 1) {
+      columnStyles[recapStart + i] = { cellWidth: fixedRecapW, halign: 'center', fontStyle: 'bold' };
+    }
 
+    autoTable(doc, {
+      startY: y,
+      margin: { left: marginX, right: marginX, bottom: 16 },
+      head: matrixHead as never,
+      body: matrixBody as never,
+      theme: 'grid',
+      rowPageBreak: 'avoid',
+      styles: {
+        font: 'helvetica',
+        fontSize: isLandscape ? 6.4 : 5.2,
+        cellPadding: { top: 1.5, right: 0.6, bottom: 1.5, left: 0.6 },
+        lineColor: [203, 213, 225],
+        lineWidth: 0.18,
+        textColor: [15, 23, 42],
+        valign: 'middle',
+      },
+      headStyles: {
+        fillColor: [248, 250, 252],
+        textColor: [15, 23, 42],
+        fontStyle: 'bold',
+        halign: 'center',
+        lineColor: [203, 213, 225],
+        lineWidth: 0.2,
+        fontSize: isLandscape ? 6.4 : 5.1,
+      },
+      columnStyles,
+      didParseCell: (data) => {
+        if (data.section === 'body') {
+          const c = data.column.index;
+          if (c >= 4 && c < recapStart) {
+            const val = String(data.cell.raw || '-');
+            data.cell.styles.textColor = getDayCodeRgb(val);
+            if (val !== '-') data.cell.styles.fontStyle = 'bold';
+          } else if (c === recapStart) {
+            data.cell.styles.textColor = [4, 120, 87];
+          } else if (c === recapStart + 1) {
+            data.cell.styles.textColor = [217, 119, 6];
+          } else if (c === recapStart + 2) {
+            data.cell.styles.textColor = [37, 99, 235];
+          } else if (c === recapStart + 3) {
+            data.cell.styles.textColor = [124, 58, 237];
+          } else if (c === recapStart + 4) {
+            data.cell.styles.textColor = [225, 29, 72];
+          }
+        }
+      },
+    });
+
+    const matrixEndY = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 20;
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.5);
+    doc.setFontSize(6.8);
     doc.setTextColor(71, 85, 105);
-    doc.text(item.label, x + boxW / 2, y + 4.3, { align: 'center' });
-
+    doc.text(
+      'Keterangan:  H = Hadir   ·   T = Terlambat   ·   I = Ijin   ·   S = Sakit   ·   A = Alfa   ·   - = Belum ada catatan presensi',
+      marginX,
+      matrixEndY + 4.5,
+    );
+  } else {
+    // --- METADATA ---
+    y += 6.5;
+    doc.setFontSize(8.2);
+    doc.setTextColor(15, 23, 42);
+    const col2X = marginX + contentW * 0.54;
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.5);
-    doc.setTextColor(item.color[0], item.color[1], item.color[2]);
-    doc.text(item.value, x + boxW / 2, y + 9.8, { align: 'center' });
-  });
+    doc.text('Periode', marginX, y);
+    doc.text('Tanggal Cetak', col2X, y);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`: ${periodLabel}`, marginX + 22, y);
+    doc.text(`: ${printDate}`, col2X + 24, y);
 
-  // --- TABEL PRESENSI PRESISI ---
-  y += boxH + 4;
+    y += 4.5;
+    doc.setFont('helvetica', 'bold');
+    doc.text('Kelas', marginX, y);
+    doc.text('Dicetak Oleh', col2X, y);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`: ${classLabel}`, marginX + 22, y);
+    doc.text(`: ${printedBy}`, col2X + 24, y);
 
-  const colFractions = isLandscape
-    ? [0.04, 0.11, 0.11, 0.23, 0.08, 0.09, 0.09, 0.13, 0.12]
-    : [0.05, 0.12, 0.12, 0.24, 0.08, 0.09, 0.09, 0.12, 0.09];
+    // --- RINGKASAN STATISTIK ---
+    y += 4.5;
+    const hadir = records.filter((r) => r.status === 'Hadir').length;
+    const terlambat = records.filter((r) => r.status === 'Hadir Terlambat').length;
+    const ijin = records.filter((r) => r.status === 'Ijin').length;
+    const sakit = records.filter((r) => r.status === 'Sakit').length;
+    const alfa = records.filter((r) => r.status === 'Alfa').length;
+    const pctHadir = records.length > 0 ? Math.round(((hadir + terlambat) / records.length) * 100) : 0;
 
-  const tableRows =
-    records.length > 0
-      ? records.map((r, idx) => [
-          String(idx + 1),
-          r.date,
-          r.nis,
-          r.studentName,
-          `Kls ${r.kelas}`,
-          r.timeIn || '-',
-          r.timeOut || '-',
-          r.status,
-          r.scanMethod,
-        ])
-      : [['-', '-', '-', 'Belum ada data presensi pada periode ini.', '-', '-', '-', '-', '-']];
+    const summaryItems: { label: string; value: string; color: [number, number, number] }[] = [
+      { label: 'TOTAL DATA', value: String(records.length), color: [15, 23, 42] },
+      { label: 'HADIR', value: String(hadir), color: [4, 120, 87] },
+      { label: 'TERLAMBAT', value: String(terlambat), color: [180, 83, 9] },
+      { label: 'IJIN', value: String(ijin), color: [29, 78, 216] },
+      { label: 'SAKIT', value: String(sakit), color: [109, 40, 217] },
+      { label: 'ALFA', value: String(alfa), color: [190, 18, 60] },
+      { label: 'KEHADIRAN', value: `${pctHadir}%`, color: [22, 44, 117] },
+    ];
 
-  autoTable(doc, {
-    startY: y,
-    margin: { left: marginX, right: marginX, bottom: 16 },
-    head: [['No', 'Tanggal', 'NIS', 'Nama Siswa', 'Kelas', 'Masuk', 'Pulang', 'Status', 'Metode']],
-    body: tableRows,
-    theme: 'grid',
-    rowPageBreak: 'avoid',
-    styles: {
-      font: 'helvetica',
-      fontSize: isLandscape ? 8 : 7.4,
-      cellPadding: { top: 2.1, right: 1.8, bottom: 2.1, left: 1.8 },
-      lineColor: [203, 213, 225],
-      lineWidth: 0.2,
-      textColor: [15, 23, 42],
-      valign: 'middle',
-      overflow: 'linebreak',
-    },
-    headStyles: {
-      fillColor: [22, 44, 117],
-      textColor: [255, 255, 255],
-      fontStyle: 'bold',
-      halign: 'center',
-      fontSize: isLandscape ? 8 : 7.5,
-      lineColor: [22, 44, 117],
-    },
-    alternateRowStyles: {
-      fillColor: [248, 250, 252],
-    },
-    columnStyles: {
-      0: { cellWidth: contentW * colFractions[0], halign: 'center' },
-      1: { cellWidth: contentW * colFractions[1], halign: 'center' },
-      2: { cellWidth: contentW * colFractions[2], halign: 'center' },
-      3: { cellWidth: contentW * colFractions[3], halign: 'left', fontStyle: 'bold' },
-      4: { cellWidth: contentW * colFractions[4], halign: 'center' },
-      5: { cellWidth: contentW * colFractions[5], halign: 'center' },
-      6: { cellWidth: contentW * colFractions[6], halign: 'center' },
-      7: { cellWidth: contentW * colFractions[7], halign: 'center', fontStyle: 'bold' },
-      8: { cellWidth: contentW * colFractions[8], halign: 'center' },
-    },
-    didParseCell: (data) => {
-      if (data.section === 'body' && data.column.index === 7) {
-        const val = String(data.cell.raw || '');
-        data.cell.styles.textColor = getStatusRgb(val);
-      }
-    },
-  });
+    const boxW = contentW / summaryItems.length;
+    const boxH = 12.5;
+    summaryItems.forEach((item, idx) => {
+      const x = marginX + idx * boxW;
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.25);
+      doc.rect(x, y, boxW, boxH, 'FD');
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.5);
+      doc.setTextColor(71, 85, 105);
+      doc.text(item.label, x + boxW / 2, y + 4.3, { align: 'center' });
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10.5);
+      doc.setTextColor(item.color[0], item.color[1], item.color[2]);
+      doc.text(item.value, x + boxW / 2, y + 9.8, { align: 'center' });
+    });
+
+    // --- TABEL PRESENSI PRESISI ---
+    y += boxH + 4;
+
+    const colFractions = isLandscape
+      ? [0.04, 0.11, 0.11, 0.23, 0.08, 0.09, 0.09, 0.13, 0.12]
+      : [0.05, 0.12, 0.12, 0.24, 0.08, 0.09, 0.09, 0.12, 0.09];
+
+    const tableRows =
+      records.length > 0
+        ? records.map((r, idx) => [
+            String(idx + 1),
+            r.date,
+            r.nis,
+            r.studentName,
+            `Kls ${r.kelas}`,
+            r.timeIn || '-',
+            r.timeOut || '-',
+            r.status,
+            r.scanMethod,
+          ])
+        : [['-', '-', '-', 'Belum ada data presensi pada periode ini.', '-', '-', '-', '-', '-']];
+
+    autoTable(doc, {
+      startY: y,
+      margin: { left: marginX, right: marginX, bottom: 16 },
+      head: [['No', 'Tanggal', 'NIS', 'Nama Siswa', 'Kelas', 'Masuk', 'Pulang', 'Status', 'Metode']],
+      body: tableRows,
+      theme: 'grid',
+      rowPageBreak: 'avoid',
+      styles: {
+        font: 'helvetica',
+        fontSize: isLandscape ? 8 : 7.4,
+        cellPadding: { top: 2.1, right: 1.8, bottom: 2.1, left: 1.8 },
+        lineColor: [203, 213, 225],
+        lineWidth: 0.2,
+        textColor: [15, 23, 42],
+        valign: 'middle',
+        overflow: 'linebreak',
+      },
+      headStyles: {
+        fillColor: [22, 44, 117],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        halign: 'center',
+        fontSize: isLandscape ? 8 : 7.5,
+        lineColor: [22, 44, 117],
+      },
+      alternateRowStyles: {
+        fillColor: [248, 250, 252],
+      },
+      columnStyles: {
+        0: { cellWidth: contentW * colFractions[0], halign: 'center' },
+        1: { cellWidth: contentW * colFractions[1], halign: 'center' },
+        2: { cellWidth: contentW * colFractions[2], halign: 'center' },
+        3: { cellWidth: contentW * colFractions[3], halign: 'left', fontStyle: 'bold' },
+        4: { cellWidth: contentW * colFractions[4], halign: 'center' },
+        5: { cellWidth: contentW * colFractions[5], halign: 'center' },
+        6: { cellWidth: contentW * colFractions[6], halign: 'center' },
+        7: { cellWidth: contentW * colFractions[7], halign: 'center', fontStyle: 'bold' },
+        8: { cellWidth: contentW * colFractions[8], halign: 'center' },
+      },
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.column.index === 7) {
+          const val = String(data.cell.raw || '');
+          data.cell.styles.textColor = getStatusRgb(val);
+        }
+      },
+    });
+  }
 
   // --- BLOK TANDA TANGAN ---
   const finalY = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? y + 20;
@@ -438,6 +766,7 @@ export function buildReportInnerMarkup(params: {
   showTeacherSignature?: boolean;
   teacherName?: string;
   teacherNip?: string;
+  monthlyMatrix?: MonthlyMatrixData;
 }) {
   const {
     title,
@@ -451,6 +780,7 @@ export function buildReportInnerMarkup(params: {
     showTeacherSignature = true,
     teacherName = '',
     teacherNip = '',
+    monthlyMatrix,
   } = params;
 
   const isLandscape = orientation === 'landscape';
@@ -491,6 +821,114 @@ export function buildReportInnerMarkup(params: {
       </tr>`,
     )
     .join('');
+
+  if (monthlyMatrix) {
+    const dayHeaders = Array.from(
+      { length: monthlyMatrix.daysInMonth },
+      (_, i) => `<th class="m-day">${i + 1}</th>`,
+    ).join('');
+
+    const matrixBodyRows = monthlyMatrix.rows
+      .map((row, idx) => {
+        const dayCells = row.days
+          .map(
+            (code) =>
+              `<td class="tc m-day-cell" style="color:${getDayCodeColor(code)};font-weight:${code === '-' ? '400' : '700'};">${code}</td>`,
+          )
+          .join('');
+        return `
+        <tr>
+          <td class="tc num">${idx + 1}</td>
+          <td class="tc num">${escapeHtml(row.nis)}</td>
+          <td class="tl m-name-cell">${escapeHtml(row.name.toUpperCase())}</td>
+          <td class="tc">${escapeHtml(row.gender)}</td>
+          ${dayCells}
+          <td class="tc m-recap" style="color:#047857;">${row.totals.H}</td>
+          <td class="tc m-recap" style="color:#D97706;">${row.totals.T}</td>
+          <td class="tc m-recap" style="color:#2563EB;">${row.totals.I}</td>
+          <td class="tc m-recap" style="color:#7C3AED;">${row.totals.S}</td>
+          <td class="tc m-recap" style="color:#E11D48;">${row.totals.A}</td>
+        </tr>`;
+      })
+      .join('');
+
+    const totalCols = 4 + monthlyMatrix.daysInMonth + 5;
+
+    return `
+    <div class="a4-sheet ${isLandscape ? 'a4-landscape' : 'a4-portrait'}">
+      <div class="kop kop-matrix">
+        <div class="kop-side">${logoHtml}</div>
+        <div class="kop-center">
+          <p class="kop-kicker">Sistem Presensi Siswa · NPSN ${escapeHtml(profile.npsn)}</p>
+          <h1 class="kop-name">${escapeHtml(profile.name)}</h1>
+          <p class="kop-addr">${escapeHtml(profile.address)}${profile.phone ? ` &nbsp;|&nbsp; Telp: ${escapeHtml(profile.phone)}` : ''}${profile.whatsapp ? ` &nbsp;|&nbsp; WA: ${escapeHtml(profile.whatsapp)}` : ''}${profile.telegram?.trim() ? ` &nbsp;|&nbsp; TG: ${escapeHtml(profile.telegram.trim())}` : ''}</p>
+          <p class="matrix-title">${escapeHtml(monthlyMatrix.titleLine)}</p>
+        </div>
+        <div class="kop-side"></div>
+      </div>
+
+      <table class="matrix-data">
+        <thead>
+          <tr>
+            <th rowspan="2" style="width:${isLandscape ? '24px' : '20px'};">No</th>
+            <th rowspan="2" style="width:${isLandscape ? '48px' : '38px'};">NIS</th>
+            <th rowspan="2" class="tl" style="width:${isLandscape ? '168px' : '116px'};">Nama Murid</th>
+            <th rowspan="2" style="width:${isLandscape ? '26px' : '22px'};">L/P</th>
+            <th colspan="${monthlyMatrix.daysInMonth}">Tanggal (${escapeHtml(monthlyMatrix.monthLabel)})</th>
+            <th colspan="5">Rekap</th>
+          </tr>
+          <tr>
+            ${dayHeaders}
+            <th class="m-recap-head" style="color:#047857;">H</th>
+            <th class="m-recap-head" style="color:#D97706;">T</th>
+            <th class="m-recap-head" style="color:#2563EB;">I</th>
+            <th class="m-recap-head" style="color:#7C3AED;">S</th>
+            <th class="m-recap-head" style="color:#E11D48;">A</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${matrixBodyRows || `<tr><td colspan="${totalCols}" class="empty-row">Belum ada data murid aktif pada kelas yang dipilih.</td></tr>`}
+        </tbody>
+      </table>
+
+      <div class="matrix-legend">
+        <strong>Keterangan:</strong> &nbsp;
+        <span style="color:#047857;font-weight:700;">H</span> = Hadir &nbsp;·&nbsp;
+        <span style="color:#D97706;font-weight:700;">T</span> = Terlambat &nbsp;·&nbsp;
+        <span style="color:#2563EB;font-weight:700;">I</span> = Ijin &nbsp;·&nbsp;
+        <span style="color:#7C3AED;font-weight:700;">S</span> = Sakit &nbsp;·&nbsp;
+        <span style="color:#E11D48;font-weight:700;">A</span> = Alfa &nbsp;·&nbsp;
+        <span style="color:#64748B;">-</span> = Belum ada catatan
+      </div>
+
+      <div class="ttd-wrap">
+        <div class="ttd-col">
+          ${
+            showTeacherSignature
+              ? `
+            <p style="margin:0;">Wali Kelas / Petugas Presensi,<br/>${escapeHtml(classLabel)}</p>
+            <div class="ttd-space"></div>
+            <p class="ttd-name">${teacherName.trim() ? escapeHtml(teacherName.trim()) : '( ........................................ )'}</p>
+            <p class="ttd-nip">${teacherNip.trim() ? `NIP. ${escapeHtml(teacherNip.trim())}` : 'NIP. ....................................'}</p>
+          `
+              : ''
+          }
+        </div>
+        <div class="ttd-col">
+          <p style="margin:0;">${escapeHtml(printDate)}<br/>Mengetahui, Kepala ${escapeHtml(profile.name)}</p>
+          ${sigHtml}
+          <p class="ttd-name">${escapeHtml(profile.principalName)}</p>
+          <p class="ttd-nip">NIP. ${escapeHtml(profile.principalNip)}</p>
+        </div>
+      </div>
+
+      <div class="doc-footer">
+        <div class="doc-footer-left">Dokumen resmi dicetak melalui Sistem Presensi HadirGo TG · Ukuran Kertas A4 (${isLandscape ? 'Lanskap' : 'Potret'})</div>
+        <div class="doc-footer-right">${escapeHtml(profile.name)} · NPSN ${escapeHtml(profile.npsn)}</div>
+      </div>
+    </div>
+    `;
+  }
 
   return `
     <div class="a4-sheet ${isLandscape ? 'a4-landscape' : 'a4-portrait'}">
@@ -666,6 +1104,27 @@ function buildReportStyles(orientation: PageOrientation, scopedPrefix = ''): str
     }
     ${p}.doc-footer-left { display: table-cell; text-align: left; }
     ${p}.doc-footer-right { display: table-cell; text-align: right; }
+    ${p}.kop-matrix { border-bottom: none; padding-bottom: 4px; margin-bottom: 10px; }
+    ${p}.matrix-title { font-size: ${isLandscape ? '10.6pt' : '9.2pt'}; font-weight: 600; color: #0F172A; margin: 6px 0 0 0; }
+    ${p}table.matrix-data { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: ${isLandscape ? '6.6pt' : '5.2pt'}; }
+    ${p}table.matrix-data thead { display: table-header-group; }
+    ${p}table.matrix-data th {
+      background: #F8FAFC; color: #0F172A; border: 0.6pt solid #CBD5E1; padding: 3.5px 1.5px;
+      font-weight: 700; text-align: center; vertical-align: middle;
+    }
+    ${p}table.matrix-data th.tl { text-align: left; padding-left: 5px; }
+    ${p}table.matrix-data th.m-day { padding: 3px 0.5px; }
+    ${p}table.matrix-data th.m-recap-head { width: ${isLandscape ? '22px' : '16px'}; }
+    ${p}table.matrix-data tbody tr { break-inside: avoid; page-break-inside: avoid; }
+    ${p}table.matrix-data td {
+      border: 0.55pt solid #E2E8F0; padding: 3.5px 1.5px; vertical-align: middle; color: #0F172A;
+    }
+    ${p}table.matrix-data td.m-name-cell {
+      padding-left: 5px; padding-right: 4px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    ${p}table.matrix-data td.m-day-cell { padding: 3px 0.5px; }
+    ${p}table.matrix-data td.m-recap { font-weight: 700; font-variant-numeric: tabular-nums; }
+    ${p}.matrix-legend { margin-top: 8px; font-size: 7.4pt; color: #475569; }
   `;
 }
 
