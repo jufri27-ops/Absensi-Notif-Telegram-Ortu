@@ -21,6 +21,7 @@ export interface MonthlyMatrixRow {
     S: number;
     A: number;
   };
+  pct: number;
 }
 
 export interface MonthlyMatrixData {
@@ -160,10 +161,14 @@ export function buildMonthlyMatrixData(params: {
       }
     }
 
+    const totalRecorded = totals.H + totals.T + totals.I + totals.S + totals.A;
+    const pct = totalRecorded > 0 ? Math.round(((totals.H + totals.T) / totalRecorded) * 100) : 0;
+
     return {
       ...stu,
       days,
       totals,
+      pct,
     };
   });
 
@@ -410,14 +415,15 @@ export async function downloadReportPdfA4(params: ReportExportParams): Promise<v
     // --- TABEL MATRIKS PRESENSI BULANAN (1..daysInMonth + H T I S A) ---
     y += 5.5;
     const days = Array.from({ length: monthlyMatrix.daysInMonth }, (_, i) => String(i + 1));
-    const totalCols = 4 + monthlyMatrix.daysInMonth + 5;
+    const totalCols = 4 + monthlyMatrix.daysInMonth + 6;
     const fixedNoW = 6.5;
     const fixedNisW = isLandscape ? 14 : 11;
-    const fixedNameW = isLandscape ? 46 : 32;
+    const fixedNameW = isLandscape ? 44 : 30;
     const fixedLpW = 6.5;
-    const fixedRecapW = isLandscape ? 6.5 : 4.6;
+    const fixedRecapW = isLandscape ? 6.2 : 4.4;
+    const fixedPctW = isLandscape ? 9.5 : 7.5;
     const remainingW = Math.max(
-      contentW - fixedNoW - fixedNisW - fixedNameW - fixedLpW - fixedRecapW * 5,
+      contentW - fixedNoW - fixedNisW - fixedNameW - fixedLpW - fixedRecapW * 5 - fixedPctW,
       monthlyMatrix.daysInMonth * 3,
     );
     const dayColW = remainingW / monthlyMatrix.daysInMonth;
@@ -430,6 +436,7 @@ export async function downloadReportPdfA4(params: ReportExportParams): Promise<v
         { content: 'L/P', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
         { content: `Tanggal (${monthlyMatrix.monthLabel})`, colSpan: monthlyMatrix.daysInMonth, styles: { halign: 'center', valign: 'middle' } },
         { content: 'Rekap', colSpan: 5, styles: { halign: 'center', valign: 'middle' } },
+        { content: '%', rowSpan: 2, styles: { halign: 'center', valign: 'middle', textColor: [22, 44, 117] } },
       ],
       [
         ...days,
@@ -454,6 +461,7 @@ export async function downloadReportPdfA4(params: ReportExportParams): Promise<v
             String(row.totals.I),
             String(row.totals.S),
             String(row.totals.A),
+            `${row.pct}%`,
           ])
         : [
             [
@@ -478,6 +486,7 @@ export async function downloadReportPdfA4(params: ReportExportParams): Promise<v
     for (let i = 0; i < 5; i += 1) {
       columnStyles[recapStart + i] = { cellWidth: fixedRecapW, halign: 'center', fontStyle: 'bold' };
     }
+    columnStyles[recapStart + 5] = { cellWidth: fixedPctW, halign: 'center', fontStyle: 'bold' };
 
     autoTable(doc, {
       startY: y,
@@ -522,6 +531,8 @@ export async function downloadReportPdfA4(params: ReportExportParams): Promise<v
             data.cell.styles.textColor = [124, 58, 237];
           } else if (c === recapStart + 4) {
             data.cell.styles.textColor = [225, 29, 72];
+          } else if (c === recapStart + 5) {
+            data.cell.styles.textColor = [22, 44, 117];
           }
         }
       },
@@ -854,11 +865,12 @@ export function buildReportInnerMarkup(params: {
           <td class="tc m-recap" style="color:#2563EB;">${row.totals.I}</td>
           <td class="tc m-recap" style="color:#7C3AED;">${row.totals.S}</td>
           <td class="tc m-recap" style="color:#E11D48;">${row.totals.A}</td>
+          <td class="tc m-pct">${row.pct}%</td>
         </tr>`;
       })
       .join('');
 
-    const totalCols = 4 + monthlyMatrix.daysInMonth + 5;
+    const totalCols = 4 + monthlyMatrix.daysInMonth + 6;
 
     return `
     <div class="a4-sheet ${isLandscape ? 'a4-landscape' : 'a4-portrait'}">
@@ -878,10 +890,11 @@ export function buildReportInnerMarkup(params: {
           <tr>
             <th rowspan="2" style="width:${isLandscape ? '24px' : '20px'};">No</th>
             <th rowspan="2" style="width:${isLandscape ? '48px' : '38px'};">NIS</th>
-            <th rowspan="2" class="tl" style="width:${isLandscape ? '168px' : '116px'};">Nama Murid</th>
+            <th rowspan="2" class="tl" style="width:${isLandscape ? '160px' : '108px'};">Nama Murid</th>
             <th rowspan="2" style="width:${isLandscape ? '26px' : '22px'};">L/P</th>
             <th colspan="${monthlyMatrix.daysInMonth}">Tanggal (${escapeHtml(monthlyMatrix.monthLabel)})</th>
             <th colspan="5">Rekap</th>
+            <th rowspan="2" class="m-pct-head">%</th>
           </tr>
           <tr>
             ${dayHeaders}
@@ -1121,6 +1134,7 @@ function buildReportStyles(orientation: PageOrientation, scopedPrefix = ''): str
     ${p}table.matrix-data th.tl { text-align: left; padding-left: 5px; }
     ${p}table.matrix-data th.m-day { padding: 3px 0.5px; }
     ${p}table.matrix-data th.m-recap-head { width: ${isLandscape ? '22px' : '16px'}; }
+    ${p}table.matrix-data th.m-pct-head { width: ${isLandscape ? '32px' : '25px'}; color: #162C75; }
     ${p}table.matrix-data tbody tr { break-inside: avoid; page-break-inside: avoid; }
     ${p}table.matrix-data td {
       border: 0.55pt solid #E2E8F0; padding: 3.5px 1.5px; vertical-align: middle; color: #0F172A;
@@ -1130,6 +1144,7 @@ function buildReportStyles(orientation: PageOrientation, scopedPrefix = ''): str
     }
     ${p}table.matrix-data td.m-day-cell { padding: 3px 0.5px; }
     ${p}table.matrix-data td.m-recap { font-weight: 700; font-variant-numeric: tabular-nums; }
+    ${p}table.matrix-data td.m-pct { font-weight: 700; color: #162C75; font-variant-numeric: tabular-nums; white-space: nowrap; }
     ${p}.matrix-legend { margin-top: 8px; font-size: 7.4pt; color: #475569; }
   `;
 }

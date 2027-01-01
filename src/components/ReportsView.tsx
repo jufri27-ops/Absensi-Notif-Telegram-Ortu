@@ -474,6 +474,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ state, currentUser }) 
                   >
                     Rekap
                   </th>
+                  <th
+                    rowSpan={2}
+                    className="border border-slate-200 px-2 py-2.5 text-center font-bold text-[#162C75] w-12 min-w-[44px]"
+                  >
+                    %
+                  </th>
                 </tr>
                 <tr className="bg-[#F8FAFC] text-[#0F172A]">
                   {Array.from({ length: monthlyMatrix.daysInMonth }, (_, i) => (
@@ -505,7 +511,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ state, currentUser }) 
                 {monthlyMatrix.rows.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={4 + monthlyMatrix.daysInMonth + 5}
+                      colSpan={4 + monthlyMatrix.daysInMonth + 6}
                       className="py-12 text-center text-slate-400 text-sm"
                     >
                       Belum ada data murid aktif pada kelas yang dipilih.
@@ -560,6 +566,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ state, currentUser }) 
                       </td>
                       <td className="border border-slate-200 px-1.5 py-2 text-center font-bold text-rose-600 tabular-nums">
                         {row.totals.A}
+                      </td>
+                      <td className="border border-slate-200 px-2 py-2 text-center font-bold text-[#162C75] tabular-nums whitespace-nowrap">
+                        {row.pct}%
                       </td>
                     </tr>
                   ))
