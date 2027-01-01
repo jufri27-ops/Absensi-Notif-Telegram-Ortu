@@ -50,10 +50,12 @@
     box-shadow: none !important;
     border: none !important;
   }
-  body.printing-a4-report #root {
+  body.printing-a4-report #root,
+  body.printing-id-cards #root {
     display: none !important;
   }
-  body.printing-a4-report #sihadir-print-root {
+  body.printing-a4-report #sihadir-print-root,
+  body.printing-id-cards #sihadir-print-root {
     display: block !important;
     width: 100% !important;
     margin: 0 !important;
