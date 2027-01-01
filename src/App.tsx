@@ -46,6 +46,7 @@ import {
 import { testFirestoreConnection } from './lib/firebase';
 import {
   fetchCloudState,
+  saveTemplatesToCloud,
   seedCloudFromLocal,
   subscribeLiveCloudCollections,
   syncCloudDiff,
@@ -1115,10 +1116,27 @@ export default function App() {
                 setState(nextState);
                 flushServerState(nextState);
               }}
-              onUpdateTemplates={(templates: Record<TemplateKey, MessageTemplate>) => {
-                const nextState = { ...state, templates };
+              onUpdateTemplates={async (templates: Record<TemplateKey, MessageTemplate>) => {
+                const nextState = { ...stateRef.current, templates };
+                lastFlushedStateRef.current = nextState;
+                saveAppState(nextState);
                 setState(nextState);
-                flushServerState(nextState);
+                pendingCloudSyncCountRef.current += 1;
+                try {
+                  if (!lastCloudStateRef.current) {
+                    await seedCloudFromLocal(nextState);
+                  } else {
+                    await saveTemplatesToCloud(templates);
+                  }
+                  lastCloudStateRef.current = nextState;
+                  setCloudReady(true);
+                  return { ok: true, cloudSynced: true };
+                } catch (err) {
+                  console.error('Gagal menyimpan template ke Firebase Firestore:', err);
+                  return { ok: true, cloudSynced: false };
+                } finally {
+                  pendingCloudSyncCountRef.current = Math.max(0, pendingCloudSyncCountRef.current - 1);
+                }
               }}
               onUpdateUsers={(users: UserAccount[]) => {
                 const nextState = { ...state, users };

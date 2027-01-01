@@ -104,18 +104,37 @@ function toTelegramPayload(telegram: TelegramSettings): DocumentData {
 }
 
 function toTemplatesPayload(templates: Record<TemplateKey, MessageTemplate>): DocumentData {
+  const defaults = createInitialState().templates;
   const payload: DocumentData = { updatedAt: serverTimestamp() };
   for (const key of TEMPLATE_KEYS) {
-    const tpl = templates[key];
+    const fallback = defaults[key];
+    const tpl = templates?.[key] || fallback;
     payload[key] = {
-      key: clampStr(tpl.key, 30),
-      title: clampStr(tpl.title, 60),
-      emoji: clampStr(tpl.emoji, 16),
-      accentColor: clampStr(tpl.accentColor, 20),
-      body: clampStr(tpl.body, 2000),
+      key: clampStr(tpl.key || key, 30),
+      title: clampStr(tpl.title || fallback.title, 60),
+      emoji: clampStr(tpl.emoji || fallback.emoji, 16),
+      accentColor: clampStr(tpl.accentColor || fallback.accentColor, 20),
+      body: clampStr(tpl.body ?? fallback.body, 2000),
     };
   }
   return payload;
+}
+
+export async function saveTemplatesToCloud(
+  templates: Record<TemplateKey, MessageTemplate>,
+): Promise<boolean> {
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'school_settings', 'templates'), toTemplatesPayload(templates));
+    batch.set(doc(db, 'app_meta', 'bootstrap'), {
+      initialized: true,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'school_settings/templates');
+  }
 }
 
 function toStaffPayload(acc: UserAccount): DocumentData {
@@ -710,6 +729,27 @@ export function subscribeLiveCloudCollections(
     },
   );
 
+  const unsubTemplates = onSnapshot(
+    doc(db, 'school_settings', 'templates'),
+    (snap) => {
+      if (!snap.exists()) return;
+      const data = snap.data();
+      const defaults = createInitialState().templates;
+      const templates: Record<TemplateKey, MessageTemplate> = {
+        Hadir: (data.Hadir as MessageTemplate) || defaults.Hadir,
+        'Hadir Terlambat': (data['Hadir Terlambat'] as MessageTemplate) || defaults['Hadir Terlambat'],
+        Pulang: (data.Pulang as MessageTemplate) || defaults.Pulang,
+        Ijin: (data.Ijin as MessageTemplate) || defaults.Ijin,
+        Sakit: (data.Sakit as MessageTemplate) || defaults.Sakit,
+        Alfa: (data.Alfa as MessageTemplate) || defaults.Alfa,
+      };
+      onPatch({ templates });
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, 'school_settings/templates');
+    },
+  );
+
   return () => {
     unsubStaff();
     unsubStudents();
@@ -718,5 +758,6 @@ export function subscribeLiveCloudCollections(
     unsubProfile();
     unsubSchedule();
     unsubTelegram();
+    unsubTemplates();
   };
 }

@@ -681,30 +681,10 @@ export async function downloadReportPdfA4(params: ReportExportParams): Promise<v
   doc.setFontSize(8.5);
   doc.setFont('helvetica', 'normal');
 
-  if (showTeacherSignature) {
-    doc.text('Wali Kelas / Petugas Presensi,', leftColCenter, sigY, { align: 'center' });
-    doc.text(classLabel, leftColCenter, sigY + 4, { align: 'center' });
-    doc.setFont('helvetica', 'bold');
-    const tLabel = teacherName.trim() || '( ........................................ )';
-    doc.text(tLabel, leftColCenter, sigY + 24, { align: 'center' });
-    if (teacherName.trim()) {
-      const tW = doc.getTextWidth(tLabel);
-      doc.setLineWidth(0.3);
-      doc.line(leftColCenter - tW / 2, sigY + 24.8, leftColCenter + tW / 2, sigY + 24.8);
-    }
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.text(
-      teacherNip.trim() ? `NIP. ${teacherNip.trim()}` : 'NIP. ....................................',
-      leftColCenter,
-      sigY + 28.5,
-      { align: 'center' },
-    );
-  }
-
+  // Kiri: Kepala Sekolah
   doc.setFontSize(8.5);
-  doc.text(printDate, rightColCenter, sigY, { align: 'center' });
-  doc.text(`Mengetahui, Kepala ${profile.name}`, rightColCenter, sigY + 4, { align: 'center' });
+  doc.text('Mengetahui,', leftColCenter, sigY, { align: 'center' });
+  doc.text(`Kepala ${profile.name}`, leftColCenter, sigY + 4, { align: 'center' });
 
   if (sigImg) {
     const maxW = 34;
@@ -716,19 +696,45 @@ export async function downloadReportPdfA4(params: ReportExportParams): Promise<v
       dh = maxH;
       dw = dh * ratio;
     }
-    doc.addImage(sigImg.dataUrl, 'PNG', rightColCenter - dw / 2, sigY + 6, dw, dh);
+    doc.addImage(sigImg.dataUrl, 'PNG', leftColCenter - dw / 2, sigY + 6, dw, dh);
   }
 
   doc.setFont('helvetica', 'bold');
   const pName = profile.principalName;
-  doc.text(pName, rightColCenter, sigY + 24, { align: 'center' });
+  doc.text(pName, leftColCenter, sigY + 24, { align: 'center' });
   const pNameW = doc.getTextWidth(pName);
   doc.setLineWidth(0.3);
-  doc.line(rightColCenter - pNameW / 2, sigY + 24.8, rightColCenter + pNameW / 2, sigY + 24.8);
+  doc.line(leftColCenter - pNameW / 2, sigY + 24.8, leftColCenter + pNameW / 2, sigY + 24.8);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
-  doc.text(`NIP. ${profile.principalNip}`, rightColCenter, sigY + 28.5, { align: 'center' });
+  doc.text(`NIP. ${profile.principalNip}`, leftColCenter, sigY + 28.5, { align: 'center' });
+
+  // Kanan: Wali Kelas / Petugas Presensi
+  if (showTeacherSignature) {
+    doc.setFontSize(8.5);
+    doc.text(printDate, rightColCenter, sigY, { align: 'center' });
+    doc.text(`Wali Kelas / Petugas Presensi (${classLabel})`, rightColCenter, sigY + 4, { align: 'center' });
+    doc.setFont('helvetica', 'bold');
+    const tLabel = teacherName.trim() || '( ........................................ )';
+    doc.text(tLabel, rightColCenter, sigY + 24, { align: 'center' });
+    if (teacherName.trim()) {
+      const tW = doc.getTextWidth(tLabel);
+      doc.setLineWidth(0.3);
+      doc.line(rightColCenter - tW / 2, sigY + 24.8, rightColCenter + tW / 2, sigY + 24.8);
+    }
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.text(
+      teacherNip.trim() ? `NIP. ${teacherNip.trim()}` : 'NIP. ....................................',
+      rightColCenter,
+      sigY + 28.5,
+      { align: 'center' },
+    );
+  } else {
+    doc.setFontSize(8.5);
+    doc.text(printDate, rightColCenter, sigY, { align: 'center' });
+  }
 
   // --- FOOTER DI SETIAP HALAMAN ---
   const totalPages = doc.getNumberOfPages();
@@ -903,22 +909,22 @@ export function buildReportInnerMarkup(params: {
 
       <div class="ttd-wrap">
         <div class="ttd-col">
+          <p style="margin:0;">Mengetahui,<br/>Kepala ${escapeHtml(profile.name)}</p>
+          ${sigHtml}
+          <p class="ttd-name">${escapeHtml(profile.principalName)}</p>
+          <p class="ttd-nip">NIP. ${escapeHtml(profile.principalNip)}</p>
+        </div>
+        <div class="ttd-col">
           ${
             showTeacherSignature
               ? `
-            <p style="margin:0;">Wali Kelas / Petugas Presensi,<br/>${escapeHtml(classLabel)}</p>
+            <p style="margin:0;">${escapeHtml(printDate)}<br/>Wali Kelas / Petugas Presensi (${escapeHtml(classLabel)})</p>
             <div class="ttd-space"></div>
             <p class="ttd-name">${teacherName.trim() ? escapeHtml(teacherName.trim()) : '( ........................................ )'}</p>
             <p class="ttd-nip">${teacherNip.trim() ? `NIP. ${escapeHtml(teacherNip.trim())}` : 'NIP. ....................................'}</p>
           `
-              : ''
+              : `<p style="margin:0;">${escapeHtml(printDate)}</p>`
           }
-        </div>
-        <div class="ttd-col">
-          <p style="margin:0;">${escapeHtml(printDate)}<br/>Mengetahui, Kepala ${escapeHtml(profile.name)}</p>
-          ${sigHtml}
-          <p class="ttd-name">${escapeHtml(profile.principalName)}</p>
-          <p class="ttd-nip">NIP. ${escapeHtml(profile.principalNip)}</p>
         </div>
       </div>
 
@@ -999,22 +1005,22 @@ export function buildReportInnerMarkup(params: {
 
       <div class="ttd-wrap">
         <div class="ttd-col">
+          <p style="margin:0;">Mengetahui,<br/>Kepala ${escapeHtml(profile.name)}</p>
+          ${sigHtml}
+          <p class="ttd-name">${escapeHtml(profile.principalName)}</p>
+          <p class="ttd-nip">NIP. ${escapeHtml(profile.principalNip)}</p>
+        </div>
+        <div class="ttd-col">
           ${
             showTeacherSignature
               ? `
-            <p style="margin:0;">Wali Kelas / Petugas Presensi,<br/>${escapeHtml(classLabel)}</p>
+            <p style="margin:0;">${escapeHtml(printDate)}<br/>Wali Kelas / Petugas Presensi (${escapeHtml(classLabel)})</p>
             <div class="ttd-space"></div>
             <p class="ttd-name">${teacherName.trim() ? escapeHtml(teacherName.trim()) : '( ........................................ )'}</p>
             <p class="ttd-nip">${teacherNip.trim() ? `NIP. ${escapeHtml(teacherNip.trim())}` : 'NIP. ....................................'}</p>
           `
-              : ''
+              : `<p style="margin:0;">${escapeHtml(printDate)}</p>`
           }
-        </div>
-        <div class="ttd-col">
-          <p style="margin:0;">${escapeHtml(printDate)}<br/>Mengetahui, Kepala ${escapeHtml(profile.name)}</p>
-          ${sigHtml}
-          <p class="ttd-name">${escapeHtml(profile.principalName)}</p>
-          <p class="ttd-nip">NIP. ${escapeHtml(profile.principalNip)}</p>
         </div>
       </div>
 

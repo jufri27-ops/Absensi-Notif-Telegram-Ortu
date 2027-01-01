@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Bell,
   Check,
+  CheckCircle2,
   ChevronDown,
   Clock,
   DatabaseBackup,
@@ -36,7 +37,9 @@ interface SettingsViewProps {
   onUpdateProfile: (profile: SchoolProfile) => void;
   onUpdateSchedule: (schedule: ScheduleSettings) => void;
   onUpdateTelegram: (telegram: TelegramSettings) => void;
-  onUpdateTemplates: (templates: Record<TemplateKey, MessageTemplate>) => void;
+  onUpdateTemplates: (
+    templates: Record<TemplateKey, MessageTemplate>,
+  ) => Promise<{ ok: boolean; cloudSynced: boolean }> | void;
   onUpdateUsers: (users: UserAccount[]) => void;
   onRestoreState: (next: AppState) => void;
   onResetDemo: () => void;
@@ -79,8 +82,64 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [testingBot, setTestingBot] = useState(false);
 
   // Templates local state
-  const [templatesForm, setTemplatesForm] = useState(state.templates);
+  const [templatesForm, setTemplatesForm] = useState<Record<TemplateKey, MessageTemplate>>(state.templates);
   const [activeTplKey, setActiveTplKey] = useState<TemplateKey>('Hadir');
+  const [savingTemplates, setSavingTemplates] = useState(false);
+  const [templateSavedPopup, setTemplateSavedPopup] = useState<{
+    open: boolean;
+    title: string;
+    message: string;
+    cloudSynced: boolean;
+    count: number;
+  }>({ open: false, title: 'Berhasil Tersimpan', message: '', cloudSynced: true, count: TEMPLATE_KEYS.length });
+
+  useEffect(() => {
+    setTemplatesForm(state.templates);
+  }, [state.templates]);
+
+  useEffect(() => {
+    if (!templateSavedPopup.open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setTemplateSavedPopup((prev) => ({ ...prev, open: false }));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [templateSavedPopup.open]);
+
+  const handleSaveAllTemplates = async () => {
+    if (savingTemplates) return;
+    setSavingTemplates(true);
+    try {
+      const normalized = { ...templatesForm };
+      for (const key of TEMPLATE_KEYS) {
+        const current = templatesForm[key] || state.templates[key];
+        normalized[key] = {
+          key,
+          title: String(current?.title || key).trim().slice(0, 60),
+          emoji: String(current?.emoji || '📩').slice(0, 16),
+          accentColor: String(current?.accentColor || '#2563EB').slice(0, 20),
+          body: String(current?.body ?? '').slice(0, 2000),
+        };
+      }
+      setTemplatesForm(normalized);
+      const res = await onUpdateTemplates(normalized);
+      const cloudSynced = res ? res.cloudSynced : true;
+      setTemplateSavedPopup({
+        open: true,
+        title: 'Berhasil Tersimpan',
+        message: cloudSynced
+          ? 'Seluruh 6 template notifikasi Telegram telah berhasil disimpan dan disinkronkan ke cloud untuk semua perangkat.'
+          : 'Seluruh 6 template notifikasi Telegram telah tersimpan di perangkat ini. Sinkronisasi cloud akan otomatis dilanjutkan saat koneksi kembali stabil.',
+        cloudSynced,
+        count: TEMPLATE_KEYS.length,
+      });
+      showNotice(`Seluruh ${TEMPLATE_KEYS.length} template notifikasi berhasil disimpan.`);
+    } finally {
+      setSavingTemplates(false);
+    }
+  };
 
   // Accounts state
   const [newUserRole, setNewUserRole] = useState<UserRole>('pos');
@@ -582,14 +641,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
               <button
                 type="button"
-                onClick={() => {
-                  onUpdateTemplates(templatesForm);
-                  showNotice(`Template notifikasi "${activeTpl.title}" berhasil disimpan.`);
-                }}
-                className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
+                onClick={() => void handleSaveAllTemplates()}
+                disabled={savingTemplates}
+                className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-65 text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
               >
                 <Save className="w-4 h-4" />
-                <span>Simpan Semua Template</span>
+                <span>{savingTemplates ? 'Menyimpan...' : 'Simpan Semua Template'}</span>
               </button>
             </div>
 
@@ -855,6 +912,50 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               <RotateCcw className="w-4 h-4" />
               <span>Reset Data Awal</span>
+            </button>
+          </div>
+        </div>
+      )}
+      {/* Popup Berhasil Tersimpan (Template Notifikasi) */}
+      {templateSavedPopup.open && (
+        <div
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-[2px] z-50 flex items-center justify-center p-4"
+          onClick={() => setTemplateSavedPopup((prev) => ({ ...prev, open: false }))}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tpl-saved-title"
+        >
+          <div
+            className="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-6 text-center space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-16 h-16 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
+              <CheckCircle2 className="w-9 h-9" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 id="tpl-saved-title" className="text-xl font-bold text-[#0F172A]">
+                {templateSavedPopup.title}
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {templateSavedPopup.message}
+              </p>
+            </div>
+            <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+              {TEMPLATE_KEYS.map((k) => (
+                <span
+                  key={k}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 text-[11px] font-semibold text-slate-700"
+                >
+                  {templatesForm[k]?.emoji} {k}
+                </span>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setTemplateSavedPopup((prev) => ({ ...prev, open: false }))}
+              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold cursor-pointer transition-colors"
+            >
+              OK
             </button>
           </div>
         </div>
