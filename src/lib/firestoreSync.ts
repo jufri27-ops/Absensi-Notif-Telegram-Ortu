@@ -12,6 +12,7 @@ import {
   type DocumentData,
 } from 'firebase/firestore';
 import {
+  AcademicConfig,
   AppState,
   AttendanceRecord,
   CLASS_LIST,
@@ -25,7 +26,12 @@ import {
   TemplateKey,
   UserAccount,
 } from '../types';
-import { buildParentAccountsFromStudents, createInitialState, normalizeNis } from '../data/seedData';
+import {
+  buildParentAccountsFromStudents,
+  createDefaultAcademicConfig,
+  createInitialState,
+  normalizeNis,
+} from '../data/seedData';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 const STAFF_ROLES = ['admin', 'guru', 'pos', 'kepsek'] as const;
@@ -134,6 +140,56 @@ export async function saveTemplatesToCloud(
     return true;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'school_settings/templates');
+  }
+}
+
+function toAcademicPayload(academic?: AcademicConfig): DocumentData {
+  const safe = academic || createDefaultAcademicConfig();
+  return {
+    academicYearsJson: clampStr(JSON.stringify(Array.isArray(safe.academicYears) ? safe.academicYears : []), 45000),
+    gradeLevelsJson: clampStr(JSON.stringify(Array.isArray(safe.gradeLevels) ? safe.gradeLevels : []), 45000),
+    majorsJson: clampStr(JSON.stringify(Array.isArray(safe.majors) ? safe.majors : []), 45000),
+    classroomsJson: clampStr(JSON.stringify(Array.isArray(safe.classrooms) ? safe.classrooms : []), 45000),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function parseJsonArray<T>(raw: unknown, fallback: T[]): T[] {
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function fromAcademicDoc(data: DocumentData, fallback?: AcademicConfig): AcademicConfig {
+  const base = fallback || createDefaultAcademicConfig();
+  const academicYears = parseJsonArray(data.academicYearsJson, base.academicYears);
+  const gradeLevels = parseJsonArray(data.gradeLevelsJson, base.gradeLevels);
+  const majors = parseJsonArray(data.majorsJson, base.majors);
+  const classrooms = parseJsonArray(data.classroomsJson, base.classrooms);
+  return {
+    academicYears: academicYears.length > 0 ? academicYears : base.academicYears,
+    gradeLevels: gradeLevels.length > 0 ? gradeLevels : base.gradeLevels,
+    majors,
+    classrooms,
+  };
+}
+
+export async function saveAcademicToCloud(academic: AcademicConfig): Promise<boolean> {
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'school_settings', 'academic'), toAcademicPayload(academic));
+    batch.set(doc(db, 'app_meta', 'bootstrap'), {
+      initialized: true,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'school_settings/academic');
   }
 }
 
@@ -397,6 +453,7 @@ export async function fetchCloudState(localState: AppState): Promise<{
       scheduleSnap,
       telegramSnap,
       templatesSnap,
+      academicSnap,
       staffSnap,
       studentsSnap,
       attendanceSnap,
@@ -407,6 +464,7 @@ export async function fetchCloudState(localState: AppState): Promise<{
       getDoc(doc(db, 'school_settings', 'schedule')),
       getDoc(doc(db, 'school_settings', 'telegram')),
       getDoc(doc(db, 'school_settings', 'templates')),
+      getDoc(doc(db, 'school_settings', 'academic')),
       getDocs(query(collection(db, 'staff_accounts'), where('role', 'in', [...STAFF_ROLES]), limit(200))),
       getDocs(query(collection(db, 'students'), where('kelas', 'in', ALL_CLASSES), limit(500))),
       getDocs(query(collection(db, 'attendance'), where('kelas', 'in', ALL_CLASSES), limit(500))),
@@ -463,6 +521,10 @@ export async function fetchCloudState(localState: AppState): Promise<{
         }
       : localState.templates;
 
+    const academic: AcademicConfig = academicSnap.exists()
+      ? fromAcademicDoc(academicSnap.data(), localState.academic || fallback.academic)
+      : localState.academic || fallback.academic || createDefaultAcademicConfig();
+
     return {
       initialized: true,
       state: {
@@ -476,6 +538,7 @@ export async function fetchCloudState(localState: AppState): Promise<{
         schedule,
         telegram,
         templates,
+        academic,
       },
     };
   } catch (error) {
@@ -490,6 +553,7 @@ export async function seedCloudFromLocal(state: AppState): Promise<void> {
   ops.push((b) => b.set(doc(db, 'school_settings', 'schedule'), toSchedulePayload(state.schedule)));
   ops.push((b) => b.set(doc(db, 'school_settings', 'telegram'), toTelegramPayload(state.telegram)));
   ops.push((b) => b.set(doc(db, 'school_settings', 'templates'), toTemplatesPayload(state.templates)));
+  ops.push((b) => b.set(doc(db, 'school_settings', 'academic'), toAcademicPayload(state.academic)));
 
   for (const acc of state.users) {
     if (!acc.username.trim() || !acc.password.trim()) continue;
@@ -577,6 +641,9 @@ export async function syncCloudDiff(prev: AppState, next: AppState): Promise<voi
   }
   if (JSON.stringify(prev.templates) !== JSON.stringify(next.templates)) {
     ops.push((b) => b.set(doc(db, 'school_settings', 'templates'), toTemplatesPayload(next.templates)));
+  }
+  if (JSON.stringify(prev.academic) !== JSON.stringify(next.academic)) {
+    ops.push((b) => b.set(doc(db, 'school_settings', 'academic'), toAcademicPayload(next.academic)));
   }
 
   ops.push(
@@ -750,6 +817,18 @@ export function subscribeLiveCloudCollections(
     },
   );
 
+  const unsubAcademic = onSnapshot(
+    doc(db, 'school_settings', 'academic'),
+    (snap) => {
+      if (!snap.exists()) return;
+      const academic = fromAcademicDoc(snap.data(), getLocalState().academic);
+      onPatch({ academic });
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, 'school_settings/academic');
+    },
+  );
+
   return () => {
     unsubStaff();
     unsubStudents();
@@ -759,5 +838,6 @@ export function subscribeLiveCloudCollections(
     unsubSchedule();
     unsubTelegram();
     unsubTemplates();
+    unsubAcademic();
   };
 }

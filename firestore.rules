@@ -112,6 +112,16 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidAcademicConfig(data) {
+      return data.keys().hasAll(['academicYearsJson', 'gradeLevelsJson', 'majorsJson', 'classroomsJson', 'updatedAt'])
+        && data.keys().hasOnly(['academicYearsJson', 'gradeLevelsJson', 'majorsJson', 'classroomsJson', 'updatedAt'])
+        && data.academicYearsJson is string && data.academicYearsJson.size() <= 45000
+        && data.gradeLevelsJson is string && data.gradeLevelsJson.size() <= 45000
+        && data.majorsJson is string && data.majorsJson.size() <= 45000
+        && data.classroomsJson is string && data.classroomsJson.size() <= 45000
+        && data.updatedAt == request.time;
+    }
+
     function isValidStaffAccount(data) {
       return data.keys().hasAll(['id', 'username', 'password', 'name', 'role', 'active', 'updatedAt'])
         && data.keys().hasOnly(['id', 'username', 'password', 'name', 'nip', 'role', 'assignedClass', 'active', 'updatedAt'])
@@ -216,13 +226,14 @@ service cloud.firestore {
       allow delete: if isBootstrappedAdmin();
     }
 
-    // School configuration docs (schedule, telegram, templates)
+    // School configuration docs (schedule, telegram, templates, academic)
     match /school_settings/{settingId} {
-      allow get: if isValidId(settingId) && settingId in ['schedule', 'telegram', 'templates'];
+      allow get: if isValidId(settingId) && settingId in ['schedule', 'telegram', 'templates', 'academic'];
       allow create, update: if isValidId(settingId) && (
         (settingId == 'schedule' && isValidScheduleSettings(incoming())) ||
         (settingId == 'telegram' && isValidTelegramSettings(incoming())) ||
         (settingId == 'templates' && isValidMessageTemplatesDoc(incoming())) ||
+        (settingId == 'academic' && isValidAcademicConfig(incoming())) ||
         isBootstrappedAdmin()
       );
       allow delete: if isBootstrappedAdmin();

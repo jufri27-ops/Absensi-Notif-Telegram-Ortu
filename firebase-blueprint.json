@@ -168,6 +168,19 @@
       },
       "required": ["id", "studentId", "studentName", "kelas", "chatId", "statusType", "message", "deliveryStatus", "sentAt", "date", "updatedAt"]
     },
+    "AcademicConfig": {
+      "title": "AcademicConfig",
+      "description": "Academic years, grade levels (SD/SMP/SMA/SMK), majors/curricula, and classroom/homeroom master data stored as compact JSON strings.",
+      "type": "object",
+      "properties": {
+        "academicYearsJson": { "type": "string", "maxLength": 45000 },
+        "gradeLevelsJson": { "type": "string", "maxLength": 45000 },
+        "majorsJson": { "type": "string", "maxLength": 45000 },
+        "classroomsJson": { "type": "string", "maxLength": 45000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["academicYearsJson", "gradeLevelsJson", "majorsJson", "classroomsJson", "updatedAt"]
+    },
     "CloudBootstrap": {
       "title": "CloudBootstrap",
       "description": "Sentinel doc marking that initial migration to Firestore has completed.",
@@ -186,7 +199,7 @@
     },
     "/school_settings/{settingId}": {
       "schema": { "$ref": "#/entities/ScheduleSettings" },
-      "description": "Stores schedule, telegram, and templates documents."
+      "description": "Stores schedule, telegram, templates, and academic documents."
     },
     "/staff_accounts/{accountId}": {
       "schema": { "$ref": "#/entities/StaffAccount" },

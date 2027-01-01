@@ -135,6 +135,48 @@ export interface MessageTemplate {
   body: string;
 }
 
+export type EducationLevel = 'SD / MI' | 'SMP / MTs' | 'SMA / MA' | 'SMK';
+
+export interface AcademicYearItem {
+  id: string;
+  label: string; // e.g. '2026/2027'
+  semester: 'Ganjil' | 'Genap';
+  active: boolean;
+}
+
+export interface GradeLevelItem {
+  id: string;
+  order: number; // 1..12
+  name: string; // e.g. 'Kelas 6 (VI)'
+  level: EducationLevel;
+  isFinal: boolean;
+}
+
+export interface MajorItem {
+  id: string;
+  code: string; // e.g. 'RPL', 'TKJ'
+  name: string;
+  active: boolean;
+}
+
+export interface ClassroomItem {
+  id: string;
+  academicYearId: string;
+  gradeLevelId: string;
+  majorId: string; // '' means UMUM / Tanpa Jurusan
+  name: string; // e.g. 'VI', 'VII-A', 'X TJKT'
+  teacherId: string; // UserAccount.id with role === 'guru' or ''
+  room: string;
+  active: boolean;
+}
+
+export interface AcademicConfig {
+  academicYears: AcademicYearItem[];
+  gradeLevels: GradeLevelItem[];
+  majors: MajorItem[];
+  classrooms: ClassroomItem[];
+}
+
 export interface AppState {
   users: UserAccount[];
   parentAccounts?: UserAccount[];
@@ -146,11 +188,13 @@ export interface AppState {
   schedule: ScheduleSettings;
   telegram: TelegramSettings;
   templates: Record<TemplateKey, MessageTemplate>;
+  academic?: AcademicConfig;
 }
 
 export type NavSection =
   | 'dashboard'
   | 'scanner'
+  | 'academic'
   | 'students'
   | 'reports'
   | 'idcards'

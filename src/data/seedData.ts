@@ -1,5 +1,7 @@
 import {
+  AcademicConfig,
   AppState,
+  GradeLevelItem,
   LeaveType,
   MessageTemplate,
   ScheduleSettings,
@@ -233,6 +235,42 @@ export function createDefaultTemplates(): Record<TemplateKey, MessageTemplate> {
   };
 }
 
+export function createDefaultGradeLevels(): GradeLevelItem[] {
+  return [
+    { id: 'gl-1', order: 1, name: 'Kelas 1 (I)', level: 'SD / MI', isFinal: false },
+    { id: 'gl-2', order: 2, name: 'Kelas 2 (II)', level: 'SD / MI', isFinal: false },
+    { id: 'gl-3', order: 3, name: 'Kelas 3 (III)', level: 'SD / MI', isFinal: false },
+    { id: 'gl-4', order: 4, name: 'Kelas 4 (IV)', level: 'SD / MI', isFinal: false },
+    { id: 'gl-5', order: 5, name: 'Kelas 5 (V)', level: 'SD / MI', isFinal: false },
+    { id: 'gl-6', order: 6, name: 'Kelas 6 (VI)', level: 'SD / MI', isFinal: true },
+    { id: 'gl-7', order: 7, name: 'Kelas 7 (VII)', level: 'SMP / MTs', isFinal: false },
+    { id: 'gl-8', order: 8, name: 'Kelas 8 (VIII)', level: 'SMP / MTs', isFinal: false },
+    { id: 'gl-9', order: 9, name: 'Kelas 9 (IX)', level: 'SMP / MTs', isFinal: true },
+    { id: 'gl-10', order: 10, name: 'Kelas 10 (X)', level: 'SMA / MA', isFinal: false },
+    { id: 'gl-11', order: 11, name: 'Kelas 11 (XI)', level: 'SMA / MA', isFinal: false },
+    { id: 'gl-12', order: 12, name: 'Kelas 12 (XII)', level: 'SMA / MA', isFinal: true },
+  ];
+}
+
+export function createDefaultAcademicConfig(): AcademicConfig {
+  return {
+    academicYears: [
+      { id: 'ta-2027-2028-ganjil', label: '2027/2028', semester: 'Ganjil', active: false },
+      { id: 'ta-2026-2027-ganjil', label: '2026/2027', semester: 'Ganjil', active: true },
+      { id: 'ta-2025-2026-genap', label: '2025/2026', semester: 'Genap', active: false },
+    ],
+    gradeLevels: createDefaultGradeLevels(),
+    majors: [
+      { id: 'mj-akl', code: 'AKL', name: 'Akuntansi dan Keuangan Lembaga', active: true },
+      { id: 'mj-ipa', code: 'IPA', name: 'Ilmu Pengetahuan Alam (MIPA)', active: true },
+      { id: 'mj-ips', code: 'IPS', name: 'Ilmu Pengetahuan Sosial (IPS)', active: true },
+      { id: 'mj-rpl', code: 'RPL', name: 'Rekayasa Perangkat Lunak', active: true },
+      { id: 'mj-tkj', code: 'TKJ', name: 'Teknik Komputer dan Jaringan', active: true },
+    ],
+    classrooms: [],
+  };
+}
+
 export function createInitialState(): AppState {
   const profile: SchoolProfile = {
     name: 'SDN PADIKE III',
@@ -321,6 +359,7 @@ export function createInitialState(): AppState {
     schedule,
     telegram,
     templates: createDefaultTemplates(),
+    academic: createDefaultAcademicConfig(),
   };
 }
 
@@ -381,6 +420,23 @@ export function mergeLoadedState(parsed: Partial<AppState> | null | undefined): 
       ...(parsed.telegram && typeof parsed.telegram === 'object' ? parsed.telegram : {}),
     },
     templates: mergedTemplates,
+    academic:
+      parsed.academic && typeof parsed.academic === 'object'
+        ? {
+            academicYears: Array.isArray(parsed.academic.academicYears) && parsed.academic.academicYears.length > 0
+              ? parsed.academic.academicYears
+              : base.academic!.academicYears,
+            gradeLevels: Array.isArray(parsed.academic.gradeLevels) && parsed.academic.gradeLevels.length > 0
+              ? parsed.academic.gradeLevels
+              : base.academic!.gradeLevels,
+            majors: Array.isArray(parsed.academic.majors)
+              ? parsed.academic.majors
+              : base.academic!.majors,
+            classrooms: Array.isArray(parsed.academic.classrooms)
+              ? parsed.academic.classrooms
+              : [],
+          }
+        : base.academic,
   };
 }
 

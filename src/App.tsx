@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
+  CalendarDays,
   Code2,
   CreditCard,
   FileText,
@@ -17,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AcademicConfig,
   AppState,
   AttendanceRecord,
   AttendanceStatus,
@@ -46,6 +48,7 @@ import {
 import { testFirestoreConnection } from './lib/firebase';
 import {
   fetchCloudState,
+  saveAcademicToCloud,
   saveTemplatesToCloud,
   seedCloudFromLocal,
   subscribeLiveCloudCollections,
@@ -54,6 +57,7 @@ import {
 import { LoginView } from './components/LoginView';
 import { DashboardView } from './components/DashboardView';
 import { ScannerView } from './components/ScannerView';
+import { AcademicView } from './components/AcademicView';
 import { StudentsView } from './components/StudentsView';
 import { IdCardsView } from './components/IdCardsView';
 import { ReportsView } from './components/ReportsView';
@@ -72,6 +76,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Dasbor Utama', icon: LayoutGrid, roles: ['admin', 'guru', 'kepsek', 'ortu'] },
   { id: 'scanner', label: 'Scanner Pos', icon: ScanLine, roles: ['admin', 'pos'] },
+  { id: 'academic', label: 'Tahun Ajaran & Kelas', icon: CalendarDays, roles: ['admin'] },
   { id: 'students', label: 'Siswa & TG Massal', icon: Users, roles: ['admin'] },
   { id: 'reports', label: 'Laporan Presensi', icon: FileText, roles: ['admin', 'guru', 'kepsek', 'ortu'] },
   { id: 'idcards', label: 'Cetak Kartu ID', icon: CreditCard, roles: ['admin'] },
@@ -1048,6 +1053,37 @@ export default function App() {
               recentScans={todayScans}
               isAdmin={currentUser.role === 'admin'}
               onRecordScan={handleRecordScan}
+            />
+          )}
+          {activeNav === 'academic' && currentUser.role === 'admin' && (
+            <AcademicView
+              state={state}
+              onNavigate={setActiveNav}
+              onPromoteStudents={handlePromoteStudents}
+              onRetainStudents={handleRetainStudents}
+              onGraduateStudents={handleGraduateStudents}
+              onUpdateAcademic={async (academic: AcademicConfig) => {
+                const nextState: AppState = { ...stateRef.current, academic };
+                lastFlushedStateRef.current = nextState;
+                saveAppState(nextState);
+                setState(nextState);
+                pendingCloudSyncCountRef.current += 1;
+                try {
+                  if (!lastCloudStateRef.current) {
+                    await seedCloudFromLocal(nextState);
+                  } else {
+                    await saveAcademicToCloud(academic);
+                  }
+                  lastCloudStateRef.current = nextState;
+                  setCloudReady(true);
+                  return { ok: true, cloudSynced: true };
+                } catch (err) {
+                  console.error('Gagal menyimpan data akademik ke Firebase Firestore:', err);
+                  return { ok: true, cloudSynced: false };
+                } finally {
+                  pendingCloudSyncCountRef.current = Math.max(0, pendingCloudSyncCountRef.current - 1);
+                }
+              }}
             />
           )}
           {activeNav === 'students' && (
