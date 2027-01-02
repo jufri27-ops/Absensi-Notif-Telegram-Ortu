@@ -8,10 +8,13 @@ import {
   Clock,
   DatabaseBackup,
   Download,
+  ExternalLink,
   KeyRound,
+  RefreshCw,
   RotateCcw,
   Save,
   School,
+  Search,
   Send,
   Trash2,
   Upload,
@@ -50,7 +53,8 @@ interface SettingsViewProps {
     chatId: string,
     message: string,
     botTokenOverride?: string,
-  ) => Promise<{ ok: boolean; detail: string }>;
+  ) => Promise<{ ok: boolean; detail: string; errorCode?: string }>;
+  onUpdateStudentTelegramId?: (studentId: string, chatId: string) => void;
 }
 
 type SettingsTab = 'school' | 'schedule' | 'telegram' | 'templates' | 'accounts' | 'backup';
@@ -74,6 +78,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onRestoreState,
   onResetDemo,
   onTestTelegramSend,
+  onUpdateStudentTelegramId,
 }) => {
   const [tab, setTab] = useState<SettingsTab>('school');
   const [notice, setNotice] = useState('');
@@ -116,6 +121,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     chatId: string;
     botUsername: string;
     sentAt: string;
+    errorCode?: string;
   }>({
     open: false,
     variant: 'success',
@@ -125,6 +131,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     botUsername: '',
     sentAt: '',
   });
+  const [detectingChats, setDetectingChats] = useState(false);
+  const [detectedChats, setDetectedChats] = useState<
+    Array<{ chatId: string; type: string; name: string; username?: string; lastMessage?: string; date: number }>
+  >([]);
+  const [detectedMessage, setDetectedMessage] = useState('');
+  const [assignStudentMap, setAssignStudentMap] = useState<Record<string, string>>({});
+  const [parentSearch, setParentSearch] = useState('');
+  const [parentDraftIds, setParentDraftIds] = useState<Record<string, string>>({});
+  const [savedParentFlashId, setSavedParentFlashId] = useState('');
 
   // Templates local state
   const [templatesForm, setTemplatesForm] = useState<Record<TemplateKey, MessageTemplate>>(state.templates);
@@ -375,10 +390,81 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         chatId: targetChatId,
         botUsername: activeBotName,
         sentAt,
+        errorCode: res.errorCode,
       });
     } finally {
       setSendingTest(false);
     }
+  };
+
+  const handleDetectChats = async () => {
+    const activeToken = telegramForm.botToken.trim() || state.telegram.botToken.trim();
+    const activeBotName = telegramForm.botUsername.trim() || '@HadirGoTG_Bot';
+    if (!activeToken) {
+      setDetectedMessage('Masukkan Bot Token Telegram (@BotFather) terlebih dahulu untuk mendeteksi Chat ID.');
+      return;
+    }
+    setDetectingChats(true);
+    setDetectedMessage('Membaca daftar akun/grup yang sudah menekan /start pada bot...');
+    try {
+      const res = await fetch('/api/telegram/updates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ botToken: activeToken }),
+      });
+      const rawText = await res.text();
+      let data: {
+        ok?: boolean;
+        error?: string;
+        chats?: Array<{ chatId: string; type: string; name: string; username?: string; lastMessage?: string; date: number }>;
+      } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = { ok: false, error: 'Respons server proxy Telegram tidak valid.' };
+      }
+
+      if (!res.ok || !data.ok) {
+        setDetectedChats([]);
+        setDetectedMessage(data.error || 'Gagal membaca daftar Chat ID dari Telegram.');
+        return;
+      }
+
+      const list = Array.isArray(data.chats) ? data.chats : [];
+      setDetectedChats(list);
+      if (list.length === 0) {
+        setDetectedMessage(
+          `Belum ada pengguna yang menekan /start pada ${activeBotName}. Klik "Buka ${activeBotName}", tekan START (/start) di Telegram, lalu klik "Deteksi Chat ID" lagi.`,
+        );
+      } else {
+        setDetectedMessage(`Ditemukan ${list.length} Chat ID aktif yang sudah menghubungi ${activeBotName}. Klik "Pakai untuk Tes" atau simpan langsung ke data siswa.`);
+      }
+    } catch {
+      setDetectedChats([]);
+      setDetectedMessage('Gagal menghubungi server proxy Telegram. Periksa koneksi internet Anda.');
+    } finally {
+      setDetectingChats(false);
+    }
+  };
+
+  const handleSaveParentChatIdInline = (studentId: string, rawChatId: string) => {
+    if (!onUpdateStudentTelegramId) return;
+    const cleaned = rawChatId
+      .trim()
+      .replace(/^(id\s*[:=]\s*|#)/i, '')
+      .replace(/\s+/g, '');
+    onUpdateStudentTelegramId(studentId, cleaned);
+    setParentDraftIds((prev) => ({ ...prev, [studentId]: cleaned }));
+    setSavedParentFlashId(studentId);
+    const targetStudent = state.students.find((s) => s.id === studentId);
+    showNotice(
+      cleaned
+        ? `ID Telegram orang tua ${targetStudent?.name || 'siswa'} berhasil disimpan (${cleaned}).`
+        : `ID Telegram orang tua ${targetStudent?.name || 'siswa'} berhasil dikosongkan.`,
+    );
+    window.setTimeout(() => {
+      setSavedParentFlashId((curr) => (curr === studentId ? '' : curr));
+    }, 2200);
   };
 
   const handleAddAccount = (e: React.FormEvent) => {
@@ -728,27 +814,238 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <div className="p-4 rounded-2xl bg-[#F0F9FF] border border-sky-200 space-y-2.5">
-            <div className="text-xs font-bold text-sky-900">Uji Coba Kirim Pesan ke Telegram Orang Tua</div>
-            <div className="flex flex-wrap gap-2">
+          <div className="p-4 rounded-2xl bg-[#F0F9FF] border border-sky-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-sky-900">Uji Coba Kirim Pesan ke Telegram Orang Tua</div>
+              {telegramForm.botUsername.trim().replace(/^@+/, '') && (
+                <a
+                  href={`https://t.me/${telegramForm.botUsername.trim().replace(/^@+/, '')}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-sky-200 hover:bg-sky-50 text-[11px] font-semibold text-sky-700"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>Buka @{telegramForm.botUsername.trim().replace(/^@+/, '')}</span>
+                </a>
+              )}
+            </div>
+
+            <div className="text-[11px] text-sky-800/90 leading-relaxed">
+              Syarat Telegram: penerima wajib membuka bot sekolah dan menekan <strong>START (/start)</strong> terlebih dahulu agar pesan dapat masuk. Gunakan tombol <strong>Deteksi Chat ID</strong> agar angka ID terisi akurat tanpa salah ketik.
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] gap-2">
               <input
                 value={testChatId}
                 onChange={(e) => setTestChatId(e.target.value)}
-                placeholder="Chat ID Telegram tujuan"
-                className="flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-sky-200 bg-white text-sm font-mono"
+                placeholder="Chat ID angka Telegram (cth: 1234567890 atau -100...)"
+                className="px-3 py-2 rounded-xl border border-sky-200 bg-white text-sm font-mono"
               />
+              <button
+                type="button"
+                onClick={() => void handleDetectChats()}
+                disabled={detectingChats || sendingTest}
+                className="px-3.5 py-2 rounded-xl bg-white border border-sky-300 hover:bg-sky-50 disabled:opacity-65 text-sky-800 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${detectingChats ? 'animate-spin' : ''}`} />
+                <span>{detectingChats ? 'Mendeteksi...' : 'Deteksi Chat ID'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => void handleSendTestMessage()}
                 disabled={sendingTest || testingBot}
-                className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-65 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-65 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>{sendingTest ? 'Mengirim...' : 'Kirim Tes'}</span>
               </button>
             </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-semibold text-sky-800">Pilih cepat dari siswa:</span>
+              <select
+                value=""
+                onChange={(e) => {
+                  const chosen = state.students.find((s) => s.id === e.target.value);
+                  if (chosen && chosen.telegramChatId) {
+                    setTestChatId(chosen.telegramChatId);
+                    setTestStatus(`Chat ID orang tua ${chosen.name} (${chosen.telegramChatId}) dipilih untuk uji coba.`);
+                  }
+                }}
+                className="px-2.5 py-1 rounded-lg border border-sky-200 bg-white text-[11px] font-medium text-slate-700 max-w-full"
+              >
+                <option value="">-- Pilih siswa yang sudah punya ID Telegram --</option>
+                {state.students
+                  .filter((s) => s.status !== 'alumni' && s.telegramChatId.trim())
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} (Kls {s.kelas}) — {s.telegramChatId}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
             {testStatus && <div className="text-xs font-medium text-sky-900">{testStatus}</div>}
+
+            {(detectedMessage || detectedChats.length > 0) && (
+              <div className="rounded-xl bg-white border border-sky-200 p-3 space-y-2.5">
+                {detectedMessage && (
+                  <div className="text-[11px] font-medium text-slate-700 leading-relaxed">{detectedMessage}</div>
+                )}
+                {detectedChats.length > 0 && (
+                  <div className="divide-y divide-slate-100 max-h-56 overflow-y-auto">
+                    {detectedChats.map((chat) => {
+                      const targetStudentId = assignStudentMap[chat.chatId] || '';
+                      return (
+                        <div key={chat.chatId} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-[#0F172A] truncate">
+                              {chat.name} {chat.username ? <span className="font-normal text-slate-500">({chat.username})</span> : null}
+                            </div>
+                            <div className="text-[11px] font-mono text-sky-700">
+                              ID: {chat.chatId} · <span className="text-slate-500">{chat.type}</span>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTestChatId(chat.chatId);
+                                setTestStatus(`Chat ID ${chat.chatId} (${chat.name}) siap digunakan. Klik "Kirim Tes".`);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              Pakai untuk Tes
+                            </button>
+                            {onUpdateStudentTelegramId && (
+                              <div className="flex items-center gap-1">
+                                <select
+                                  value={targetStudentId}
+                                  onChange={(e) =>
+                                    setAssignStudentMap((prev) => ({ ...prev, [chat.chatId]: e.target.value }))
+                                  }
+                                  className="px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] text-slate-700 max-w-[140px]"
+                                >
+                                  <option value="">Simpan ke siswa...</option>
+                                  {state.students
+                                    .filter((s) => s.status !== 'alumni')
+                                    .map((s) => (
+                                      <option key={s.id} value={s.id}>
+                                        {s.name} (Kls {s.kelas})
+                                      </option>
+                                    ))}
+                                </select>
+                                {targetStudentId && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      handleSaveParentChatIdInline(targetStudentId, chat.chatId);
+                                      setAssignStudentMap((prev) => ({ ...prev, [chat.chatId]: '' }));
+                                    }}
+                                    className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    Simpan
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
+
+          {onUpdateStudentTelegramId && (
+            <div className="p-4 rounded-2xl bg-[#F8FAFC] border border-slate-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-[#0F172A]">Daftar Input ID Telegram Orang Tua Siswa</div>
+                  <div className="text-[11px] text-slate-500">
+                    Masukkan atau perbarui Chat ID Telegram orang tua siswa lainnya langsung di sini (otomatis tersinkron ke Firebase).
+                  </div>
+                </div>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={parentSearch}
+                    onChange={(e) => setParentSearch(e.target.value)}
+                    placeholder="Cari nama/NIS/kelas..."
+                    className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs w-44"
+                  />
+                </div>
+              </div>
+              <div className="max-h-56 overflow-y-auto divide-y divide-slate-200/80 rounded-xl bg-white border border-slate-200">
+                {state.students
+                  .filter((s) => s.status !== 'alumni')
+                  .filter((s) => {
+                    const q = parentSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      s.name.toLowerCase().includes(q) ||
+                      s.nis.toLowerCase().includes(q) ||
+                      s.kelas.toLowerCase().includes(q) ||
+                      s.parentName.toLowerCase().includes(q) ||
+                      s.telegramChatId.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((s) => {
+                    const draftVal = parentDraftIds[s.id] !== undefined ? parentDraftIds[s.id] : s.telegramChatId;
+                    const dirty = draftVal.trim() !== s.telegramChatId.trim();
+                    const justSaved = savedParentFlashId === s.id;
+                    return (
+                      <div key={s.id} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-[#0F172A] truncate">
+                            {s.name} <span className="text-slate-400 font-normal">· Kls {s.kelas}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            Wali: {s.parentName || '-'} · NIS {s.nis}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            value={draftVal}
+                            onChange={(e) => setParentDraftIds((prev) => ({ ...prev, [s.id]: e.target.value }))}
+                            placeholder="Chat ID angka"
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-mono w-36"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSaveParentChatIdInline(s.id, draftVal)}
+                            disabled={!dirty && !justSaved}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
+                              justSaved
+                                ? 'bg-emerald-600 text-white'
+                                : dirty
+                                  ? 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
+                                  : 'bg-slate-100 text-slate-400 cursor-default'
+                            }`}
+                          >
+                            {justSaved ? 'Tersimpan' : 'Simpan'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTestChatId(draftVal.trim());
+                              setTestStatus(`Chat ID ${s.name} (${draftVal.trim() || '-'}) dimasukkan ke kolom uji coba.`);
+                            }}
+                            disabled={!draftVal.trim()}
+                            className="px-2 py-1.5 rounded-lg bg-sky-50 border border-sky-200 hover:bg-sky-100 disabled:opacity-40 text-sky-700 text-[11px] font-semibold cursor-pointer"
+                            title="Gunakan ID ini di kolom Kirim Tes"
+                          >
+                            Tes
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
 
           <button
             type="button"
@@ -1225,8 +1522,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </p>
             </div>
             {testSendPopup.variant === 'error' && (
-              <div className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-xl p-2.5 leading-relaxed">
-                Tips: Pastikan <strong>Bot Token</strong> valid, tujuan menggunakan <strong>Chat ID angka Telegram</strong> (bukan nomor HP), dan penerima sudah menekan <strong>/start</strong> pada bot.
+              <div className="space-y-2">
+                <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-2.5 leading-relaxed">
+                  {testSendPopup.errorCode === 'chat_not_found' ? (
+                    <>
+                      1. Buka <strong>{testSendPopup.botUsername}</strong> di Telegram lalu tekan <strong>START (/start)</strong>.<br />
+                      2. Klik <strong>Deteksi Chat ID Otomatis</strong> agar ID angka terisi akurat (bukan nomor HP / kurang digit).
+                    </>
+                  ) : (
+                    <>
+                      Tips: Pastikan <strong>Bot Token</strong> valid, tujuan menggunakan <strong>Chat ID angka Telegram</strong> (bukan nomor HP), dan penerima sudah menekan <strong>/start</strong> pada bot.
+                    </>
+                  )}
+                </div>
+                {testSendPopup.errorCode === 'chat_not_found' && (
+                  <div className="flex flex-col gap-1.5">
+                    {testSendPopup.botUsername.replace(/^@+/, '') && (
+                      <a
+                        href={`https://t.me/${testSendPopup.botUsername.replace(/^@+/, '')}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full py-2 rounded-xl bg-sky-50 border border-sky-200 hover:bg-sky-100 text-sky-800 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Buka {testSendPopup.botUsername} &amp; Tekan /start</span>
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTestSendPopup((prev) => ({ ...prev, open: false }));
+                        void handleDetectChats();
+                      }}
+                      className="w-full py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Deteksi Chat ID Otomatis</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
             <div className="flex flex-wrap justify-center gap-1.5">

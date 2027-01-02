@@ -864,16 +864,21 @@ export default function App() {
     const token = (
       botTokenOverride !== undefined ? botTokenOverride : stateRef.current.telegram.botToken
     ).trim();
-    const targetChatId = chatId.trim();
+    const targetChatId = chatId
+      .trim()
+      .replace(/^(id\s*[:=]\s*|#)/i, '')
+      .replace(/\s+/g, '');
     if (!token) {
       return {
         ok: false,
+        errorCode: 'missing_token',
         detail: 'Isi Bot Token Telegram (@BotFather) terlebih dahulu lalu klik Kirim Tes kembali.',
       };
     }
     if (!targetChatId) {
       return {
         ok: false,
+        errorCode: 'missing_chat_id',
         detail: 'Isi Chat ID Telegram tujuan uji coba terlebih dahulu.',
       };
     }
@@ -908,9 +913,9 @@ export default function App() {
         body: JSON.stringify({ botToken: token, chatId: targetChatId, message }),
       });
       const rawText = await res.text();
-      let data: { ok?: boolean; error?: string } = {};
+      let data: { ok?: boolean; error?: string; errorCode?: string } = {};
       try {
-        data = rawText ? (JSON.parse(rawText) as { ok?: boolean; error?: string }) : {};
+        data = rawText ? (JSON.parse(rawText) as { ok?: boolean; error?: string; errorCode?: string }) : {};
       } catch {
         data = { ok: false, error: 'Respons server proxy Telegram tidak valid.' };
       }
@@ -924,6 +929,7 @@ export default function App() {
       recordTestLog('Gagal');
       return {
         ok: false,
+        errorCode: data.errorCode,
         detail:
           data.error ||
           'Periksa Bot Token dan pastikan penerima sudah menekan /start di bot serta menggunakan Chat ID Telegram.',
@@ -932,9 +938,27 @@ export default function App() {
       recordTestLog('Gagal');
       return {
         ok: false,
+        errorCode: 'network_error',
         detail: 'Gagal menghubungi server proxy Telegram. Periksa koneksi internet Anda.',
       };
     }
+  };
+
+  const handleUpdateStudentTelegramId = (studentId: string, nextChatId: string) => {
+    const cleaned = nextChatId
+      .trim()
+      .replace(/^(id\s*[:=]\s*|#)/i, '')
+      .replace(/\s+/g, '');
+    setState((prev) => {
+      const students = prev.students.map((s) =>
+        s.id === studentId ? { ...s, telegramChatId: cleaned } : s,
+      );
+      return {
+        ...prev,
+        students,
+        parentAccounts: buildParentAccountsFromStudents(students),
+      };
+    });
   };
 
   if (!currentUser) {
@@ -1305,6 +1329,7 @@ export default function App() {
                 flushServerState(next);
               }}
               onTestTelegramSend={handleTestTelegramSend}
+              onUpdateStudentTelegramId={handleUpdateStudentTelegramId}
             />
           )}
           {activeNav === 'appsscript' && <AppsScriptView />}
