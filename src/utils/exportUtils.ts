@@ -784,6 +784,7 @@ export function buildReportInnerMarkup(params: {
   teacherName?: string;
   teacherNip?: string;
   monthlyMatrix?: MonthlyMatrixData;
+  forExcel?: boolean;
 }) {
   const {
     title,
@@ -798,6 +799,7 @@ export function buildReportInnerMarkup(params: {
     teacherName = '',
     teacherNip = '',
     monthlyMatrix,
+    forExcel = false,
   } = params;
 
   const isLandscape = orientation === 'landscape';
@@ -809,7 +811,92 @@ export function buildReportInnerMarkup(params: {
 
   const sigHtml = profile.signatureUrl
     ? `<img src="${profile.signatureUrl}" alt="TTD" class="ttd-img" />`
-    : `<div class="ttd-space"></div>`;
+    : `<div class="ttd-space">&nbsp;</div>`;
+
+  const teacherDisplayName = teacherName.trim()
+    ? escapeHtml(teacherName.trim())
+    : '( ........................................ )';
+  const teacherDisplayNip = teacherNip.trim()
+    ? `NIP. ${escapeHtml(teacherNip.trim())}`
+    : 'NIP. ....................................';
+
+  const renderSignatureSection = (totalCols: number): string => {
+    if (forExcel) {
+      const leftSpan = Math.max(1, Math.floor(totalCols / 2));
+      const rightSpan = Math.max(1, totalCols - leftSpan);
+      return `
+      <table border="0" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse;border:none;margin-top:16pt;">
+        <tr><td colspan="${totalCols}" style="height:12pt;border:none;">&nbsp;</td></tr>
+        <tr>
+          <td colspan="${leftSpan}" align="center" valign="top" style="text-align:center;vertical-align:top;border:none;font-size:9pt;padding:2px 8px;">Mengetahui,</td>
+          <td colspan="${rightSpan}" align="center" valign="top" style="text-align:center;vertical-align:top;border:none;font-size:9pt;padding:2px 8px;">${escapeHtml(printDate)}</td>
+        </tr>
+        <tr>
+          <td colspan="${leftSpan}" align="center" valign="top" style="text-align:center;vertical-align:top;border:none;font-size:9pt;padding:2px 8px;">Kepala ${escapeHtml(profile.name)}</td>
+          <td colspan="${rightSpan}" align="center" valign="top" style="text-align:center;vertical-align:top;border:none;font-size:9pt;padding:2px 8px;">${showTeacherSignature ? `Wali Kelas / Petugas Presensi (${escapeHtml(classLabel)})` : '&nbsp;'}</td>
+        </tr>
+        <tr>
+          <td colspan="${leftSpan}" align="center" valign="middle" style="height:46pt;text-align:center;vertical-align:middle;border:none;">${profile.signatureUrl ? `<img src="${profile.signatureUrl}" alt="TTD" height="50" style="height:50px;max-width:140px;" />` : '&nbsp;'}</td>
+          <td colspan="${rightSpan}" align="center" valign="middle" style="height:46pt;text-align:center;vertical-align:middle;border:none;">&nbsp;</td>
+        </tr>
+        <tr>
+          <td colspan="${leftSpan}" align="center" valign="top" style="text-align:center;vertical-align:top;border:none;font-size:9pt;font-weight:bold;text-decoration:underline;color:#0F172A;padding:2px 8px;">${escapeHtml(profile.principalName)}</td>
+          <td colspan="${rightSpan}" align="center" valign="top" style="text-align:center;vertical-align:top;border:none;font-size:9pt;font-weight:bold;text-decoration:underline;color:#0F172A;padding:2px 8px;">${showTeacherSignature ? teacherDisplayName : '&nbsp;'}</td>
+        </tr>
+        <tr>
+          <td colspan="${leftSpan}" align="center" valign="top" style="text-align:center;vertical-align:top;border:none;font-size:8.2pt;color:#334155;padding:1px 8px;mso-number-format:'\\@';">NIP. ${escapeHtml(profile.principalNip)}</td>
+          <td colspan="${rightSpan}" align="center" valign="top" style="text-align:center;vertical-align:top;border:none;font-size:8.2pt;color:#334155;padding:1px 8px;mso-number-format:'\\@';">${showTeacherSignature ? teacherDisplayNip : '&nbsp;'}</td>
+        </tr>
+      </table>`;
+    }
+
+    return `
+      <table class="ttd-table" border="0" cellspacing="0" cellpadding="0" width="100%" style="width:100%;margin-top:22px;border-collapse:collapse;table-layout:fixed;border:none;mso-table-lspace:0pt;mso-table-rspace:0pt;">
+        <tr>
+          <td width="50%" align="center" valign="top" class="ttd-col" style="width:50%;text-align:center;vertical-align:top;border:none;padding:0 12px;">
+            <p style="margin:0;">Mengetahui,<br/>Kepala ${escapeHtml(profile.name)}</p>
+            ${sigHtml}
+            <p class="ttd-name" style="margin:0;font-weight:700;text-decoration:underline;color:#0F172A;">${escapeHtml(profile.principalName)}</p>
+            <p class="ttd-nip" style="margin:2px 0 0 0;font-size:8pt;color:#334155;">NIP. ${escapeHtml(profile.principalNip)}</p>
+          </td>
+          <td width="50%" align="center" valign="top" class="ttd-col" style="width:50%;text-align:center;vertical-align:top;border:none;padding:0 12px;">
+            ${
+              showTeacherSignature
+                ? `
+              <p style="margin:0;">${escapeHtml(printDate)}<br/>Wali Kelas / Petugas Presensi (${escapeHtml(classLabel)})</p>
+              <div class="ttd-space">&nbsp;</div>
+              <p class="ttd-name" style="margin:0;font-weight:700;text-decoration:underline;color:#0F172A;">${teacherDisplayName}</p>
+              <p class="ttd-nip" style="margin:2px 0 0 0;font-size:8pt;color:#334155;">${teacherDisplayNip}</p>
+            `
+                : `<p style="margin:0;">${escapeHtml(printDate)}</p>`
+            }
+          </td>
+        </tr>
+      </table>`;
+  };
+
+  const renderFooterSection = (totalCols: number): string => {
+    const leftText = `Dokumen resmi dicetak melalui Sistem Presensi HadirGo TG · Ukuran Kertas A4 (${isLandscape ? 'Lanskap' : 'Potret'})`;
+    const rightText = `${escapeHtml(profile.name)} · NPSN ${escapeHtml(profile.npsn)}`;
+    if (forExcel) {
+      const leftSpan = Math.max(1, Math.ceil(totalCols * 0.65));
+      const rightSpan = Math.max(1, totalCols - leftSpan);
+      return `
+      <table border="0" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse;border:none;margin-top:12pt;">
+        <tr>
+          <td colspan="${leftSpan}" align="left" style="border-top:0.5pt solid #CBD5E1;border-bottom:none;border-left:none;border-right:none;padding-top:5px;font-size:7.5pt;color:#64748B;text-align:left;">${leftText}</td>
+          <td colspan="${rightSpan}" align="right" style="border-top:0.5pt solid #CBD5E1;border-bottom:none;border-left:none;border-right:none;padding-top:5px;font-size:7.5pt;color:#64748B;text-align:right;">${rightText}</td>
+        </tr>
+      </table>`;
+    }
+    return `
+      <table class="doc-footer-table" border="0" cellspacing="0" cellpadding="0" width="100%" style="width:100%;margin-top:16px;border-collapse:collapse;border-top:0.5pt solid #CBD5E1;mso-table-lspace:0pt;mso-table-rspace:0pt;">
+        <tr>
+          <td align="left" class="doc-footer-left" style="padding-top:6px;font-size:7.2pt;color:#64748B;text-align:left;border:none;">${leftText}</td>
+          <td align="right" class="doc-footer-right" style="padding-top:6px;font-size:7.2pt;color:#64748B;text-align:right;border:none;">${rightText}</td>
+        </tr>
+      </table>`;
+  };
 
   const hadir = records.filter((r) => r.status === 'Hadir').length;
   const terlambat = records.filter((r) => r.status === 'Hadir Terlambat').length;
@@ -920,31 +1007,9 @@ export function buildReportInnerMarkup(params: {
         <span style="color:#64748B;">-</span> = Belum ada catatan
       </div>
 
-      <div class="ttd-wrap">
-        <div class="ttd-col">
-          <p style="margin:0;">Mengetahui,<br/>Kepala ${escapeHtml(profile.name)}</p>
-          ${sigHtml}
-          <p class="ttd-name">${escapeHtml(profile.principalName)}</p>
-          <p class="ttd-nip">NIP. ${escapeHtml(profile.principalNip)}</p>
-        </div>
-        <div class="ttd-col">
-          ${
-            showTeacherSignature
-              ? `
-            <p style="margin:0;">${escapeHtml(printDate)}<br/>Wali Kelas / Petugas Presensi (${escapeHtml(classLabel)})</p>
-            <div class="ttd-space"></div>
-            <p class="ttd-name">${teacherName.trim() ? escapeHtml(teacherName.trim()) : '( ........................................ )'}</p>
-            <p class="ttd-nip">${teacherNip.trim() ? `NIP. ${escapeHtml(teacherNip.trim())}` : 'NIP. ....................................'}</p>
-          `
-              : `<p style="margin:0;">${escapeHtml(printDate)}</p>`
-          }
-        </div>
-      </div>
+      ${renderSignatureSection(totalCols)}
 
-      <div class="doc-footer">
-        <div class="doc-footer-left">Dokumen resmi dicetak melalui Sistem Presensi HadirGo TG · Ukuran Kertas A4 (${isLandscape ? 'Lanskap' : 'Potret'})</div>
-        <div class="doc-footer-right">${escapeHtml(profile.name)} · NPSN ${escapeHtml(profile.npsn)}</div>
-      </div>
+      ${renderFooterSection(totalCols)}
     </div>
     `;
   }
@@ -1016,31 +1081,9 @@ export function buildReportInnerMarkup(params: {
         </tbody>
       </table>
 
-      <div class="ttd-wrap">
-        <div class="ttd-col">
-          <p style="margin:0;">Mengetahui,<br/>Kepala ${escapeHtml(profile.name)}</p>
-          ${sigHtml}
-          <p class="ttd-name">${escapeHtml(profile.principalName)}</p>
-          <p class="ttd-nip">NIP. ${escapeHtml(profile.principalNip)}</p>
-        </div>
-        <div class="ttd-col">
-          ${
-            showTeacherSignature
-              ? `
-            <p style="margin:0;">${escapeHtml(printDate)}<br/>Wali Kelas / Petugas Presensi (${escapeHtml(classLabel)})</p>
-            <div class="ttd-space"></div>
-            <p class="ttd-name">${teacherName.trim() ? escapeHtml(teacherName.trim()) : '( ........................................ )'}</p>
-            <p class="ttd-nip">${teacherNip.trim() ? `NIP. ${escapeHtml(teacherNip.trim())}` : 'NIP. ....................................'}</p>
-          `
-              : `<p style="margin:0;">${escapeHtml(printDate)}</p>`
-          }
-        </div>
-      </div>
+      ${renderSignatureSection(9)}
 
-      <div class="doc-footer">
-        <div class="doc-footer-left">Dokumen resmi dicetak melalui Sistem Presensi HadirGo TG · Ukuran Kertas A4 (${isLandscape ? 'Lanskap' : 'Potret'})</div>
-        <div class="doc-footer-right">${escapeHtml(profile.name)} · NPSN ${escapeHtml(profile.npsn)}</div>
-      </div>
+      ${renderFooterSection(9)}
     </div>
   `;
 }
@@ -1111,18 +1154,18 @@ function buildReportStyles(orientation: PageOrientation, scopedPrefix = ''): str
     ${p}.status-cell { font-weight: 700; font-size: ${isLandscape ? '8pt' : '7.3pt'}; }
     ${p}.method-cell { color: #334155; font-size: ${isLandscape ? '7.8pt' : '7.1pt'}; }
     ${p}.empty-row { text-align: center; padding: 18px !important; color: #64748B; font-style: italic; }
+    ${p}table.ttd-table { width: 100%; margin-top: 22px; border-collapse: collapse; table-layout: fixed; border: none; break-inside: avoid; page-break-inside: avoid; }
+    ${p}table.ttd-table td.ttd-col { width: 50%; text-align: center; vertical-align: top; font-size: 8.6pt; padding: 0 12px; border: none; }
     ${p}.ttd-wrap { width: 100%; margin-top: 22px; display: table; table-layout: fixed; break-inside: avoid; page-break-inside: avoid; }
     ${p}.ttd-col { display: table-cell; width: 50%; text-align: center; vertical-align: top; font-size: 8.6pt; padding: 0 12px; }
     ${p}.ttd-img { height: 52px; max-width: 140px; object-fit: contain; display: block; margin: 4px auto; }
-    ${p}.ttd-space { height: 52px; }
+    ${p}.ttd-space { height: 52px; line-height: 52px; }
     ${p}.ttd-name { font-weight: 700; text-decoration: underline; color: #0F172A; margin: 0; }
     ${p}.ttd-nip { font-size: 8pt; color: #334155; margin: 2px 0 0 0; font-variant-numeric: tabular-nums; }
-    ${p}.doc-footer {
-      margin-top: 16px; padding-top: 6px; border-top: 0.5pt solid #CBD5E1;
-      display: table; width: 100%; font-size: 7.2pt; color: #64748B;
-    }
-    ${p}.doc-footer-left { display: table-cell; text-align: left; }
-    ${p}.doc-footer-right { display: table-cell; text-align: right; }
+    ${p}table.doc-footer-table { width: 100%; margin-top: 16px; border-collapse: collapse; border-top: 0.5pt solid #CBD5E1; font-size: 7.2pt; color: #64748B; }
+    ${p}table.doc-footer-table td { padding-top: 6px; border: none; }
+    ${p}.doc-footer-left { text-align: left; }
+    ${p}.doc-footer-right { text-align: right; }
     ${p}.kop-matrix { border-bottom: none; padding-bottom: 4px; margin-bottom: 10px; }
     ${p}.matrix-title { font-size: ${isLandscape ? '10.6pt' : '9.2pt'}; font-weight: 600; color: #0F172A; margin: 6px 0 0 0; }
     ${p}table.matrix-data { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: ${isLandscape ? '6.6pt' : '5.2pt'}; }
@@ -1149,15 +1192,16 @@ function buildReportStyles(orientation: PageOrientation, scopedPrefix = ''): str
   `;
 }
 
-export function buildReportHtml(params: ReportExportParams & { forWord?: boolean }) {
+export function buildReportHtml(params: ReportExportParams & { forWord?: boolean; forExcel?: boolean }) {
   const orientation = params.orientation || 'portrait';
   const isLandscape = orientation === 'landscape';
   const forWord = Boolean(params.forWord);
+  const forExcel = Boolean(params.forExcel);
   const styles = buildReportStyles(orientation);
-  const inner = buildReportInnerMarkup(params);
+  const inner = buildReportInnerMarkup({ ...params, forExcel });
 
   return `<!DOCTYPE html>
-<html lang="id" ${forWord ? 'xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"' : ''}>
+<html lang="id" ${forWord ? 'xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"' : ''} ${forExcel ? 'xmlns:x="urn:schemas-microsoft-com:office:excel"' : ''}>
 <head>
 <meta charset="UTF-8" />
 <title>${escapeHtml(params.title)} — ${escapeHtml(params.profile.name)}</title>
@@ -1168,7 +1212,7 @@ export function buildReportHtml(params: ReportExportParams & { forWord?: boolean
   }
   html, body {
     margin: 0;
-    padding: ${forWord ? '10px' : isLandscape ? '10mm 12mm' : '12mm 12mm'};
+    padding: ${forWord || forExcel ? '10px' : isLandscape ? '10mm 12mm' : '12mm 12mm'};
     background: #FFFFFF;
   }
   ${styles}
@@ -1248,7 +1292,7 @@ export function exportReportPDF(params: ReportExportParams) {
 }
 
 export function exportReportExcel(params: ReportExportParams & { filename: string }) {
-  const html = buildReportHtml({ ...params, orientation: 'landscape', forWord: true });
+  const html = buildReportHtml({ ...params, orientation: 'landscape', forExcel: true });
   downloadBlob(`\ufeff${html}`, `${params.filename}.xls`, 'application/vnd.ms-excel;charset=utf-8');
 }
 
