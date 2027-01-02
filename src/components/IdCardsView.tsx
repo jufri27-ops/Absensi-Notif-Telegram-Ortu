@@ -6,6 +6,7 @@ import {
   Printer,
   Shuffle,
   Upload,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { CARD_THEMES, CLASS_LIST, CodeMode, SchoolProfile, Student } from '../types';
@@ -37,6 +38,10 @@ export const IdCardsView: React.FC<IdCardsViewProps> = ({
   const [barcodeMap, setBarcodeMap] = useState<Record<string, string>>({});
   const [previewOpen, setPreviewOpen] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [singlePickerOpen, setSinglePickerOpen] = useState(false);
+  const [pickerClass, setPickerClass] = useState<string>('all');
+  const [pickerStudentId, setPickerStudentId] = useState<string>('');
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -62,13 +67,35 @@ export const IdCardsView: React.FC<IdCardsViewProps> = ({
   useEffect(() => {
     if (!previewOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPreviewOpen(false);
+      if (e.key === 'Escape') {
+        if (singlePickerOpen) {
+          setSinglePickerOpen(false);
+        } else {
+          setPreviewOpen(false);
+          setSelectedStudentId(null);
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [previewOpen]);
+  }, [previewOpen, singlePickerOpen]);
+
+  const availableClasses = Array.from(
+    new Set([...CLASS_LIST, ...students.map((s) => s.kelas).filter(Boolean)]),
+  );
 
   const filtered = students.filter((s) => classFilter === 'all' || s.kelas === classFilter);
+  const selectedStudent = selectedStudentId
+    ? students.find((s) => s.id === selectedStudentId) || null
+    : null;
+  const activePreviewStudents = selectedStudent ? [selectedStudent] : filtered;
+
+  const pickerClassStudents = students
+    .filter((s) => pickerClass === 'all' || s.kelas === pickerClass)
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+  const pickerChosenStudent = pickerClassStudents.find((s) => s.id === pickerStudentId) || null;
+
   const isPortrait = orientation === 'portrait';
   const sizeLabel = isPortrait
     ? '53,98 × 85,60 mm (5,4 × 8,56 cm · Potret)'
@@ -91,20 +118,62 @@ export const IdCardsView: React.FC<IdCardsViewProps> = ({
     reader.readAsDataURL(file);
   };
 
+  const closePreview = () => {
+    setSinglePickerOpen(false);
+    setPreviewOpen(false);
+    setSelectedStudentId(null);
+  };
+
   const handleOpenPrintPreview = () => {
     if (filtered.length === 0) {
       flashNotice('error', 'Belum ada siswa pada kelas yang dipilih untuk dicetak.');
       return;
     }
+    setSelectedStudentId(null);
     setPreviewOpen(true);
   };
 
-  const handleDownloadPdf = async () => {
-    if (filtered.length === 0 || downloadingPdf) return;
+  const handleOpenSinglePicker = () => {
+    const initialClass = selectedStudent?.kelas || (classFilter !== 'all' ? classFilter : 'all');
+    const candidates = students
+      .filter((s) => initialClass === 'all' || s.kelas === initialClass)
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+    setPickerClass(initialClass);
+    setPickerStudentId(
+      selectedStudent?.id && candidates.some((s) => s.id === selectedStudent.id)
+        ? selectedStudent.id
+        : candidates[0]?.id || '',
+    );
+    setSinglePickerOpen(true);
+  };
+
+  const handlePickerClassChange = (nextClass: string) => {
+    setPickerClass(nextClass);
+    const candidates = students
+      .filter((s) => nextClass === 'all' || s.kelas === nextClass)
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+    setPickerStudentId(candidates[0]?.id || '');
+  };
+
+  const handleApplySingleStudent = () => {
+    if (!pickerStudentId) return;
+    setSelectedStudentId(pickerStudentId);
+    setSinglePickerOpen(false);
+  };
+
+  const handleResetSingleStudent = () => {
+    setSelectedStudentId(null);
+    setSinglePickerOpen(false);
+  };
+
+  const handleDownloadPdf = async (targetStudents: Student[] = filtered) => {
+    if (targetStudents.length === 0 || downloadingPdf) return;
     setDownloadingPdf(true);
     try {
       await downloadIdCardsPdf({
-        students: filtered,
+        students: targetStudents,
         qrMap,
         barcodeMap,
         profile,
@@ -113,7 +182,7 @@ export const IdCardsView: React.FC<IdCardsViewProps> = ({
       });
       flashNotice(
         'success',
-        `File PDF ${filtered.length} Kartu ID ukuran standar ISO/IEC 7810 ID-1 (${isPortrait ? '53,98 × 85,60 mm' : '85,60 × 53,98 mm'}) berhasil diunduh.`,
+        `File PDF ${targetStudents.length} Kartu ID ukuran standar ISO/IEC 7810 ID-1 (${isPortrait ? '53,98 × 85,60 mm' : '85,60 × 53,98 mm'}) berhasil diunduh.`,
       );
     } catch (err) {
       console.error('Gagal membuat PDF Kartu ID:', err);
@@ -123,10 +192,10 @@ export const IdCardsView: React.FC<IdCardsViewProps> = ({
     }
   };
 
-  const handleBrowserPrint = () => {
-    if (filtered.length === 0) return;
+  const handleBrowserPrint = (targetStudents: Student[] = filtered) => {
+    if (targetStudents.length === 0) return;
     printIdCardsIsoId1({
-      students: filtered,
+      students: targetStudents,
       qrMap,
       barcodeMap,
       profile,
@@ -135,13 +204,13 @@ export const IdCardsView: React.FC<IdCardsViewProps> = ({
     });
   };
 
-  const handleDownloadWord = () => {
-    if (filtered.length === 0) {
+  const handleDownloadWord = (targetStudents: Student[] = filtered) => {
+    if (targetStudents.length === 0) {
       flashNotice('error', 'Belum ada siswa pada kelas yang dipilih untuk diunduh ke Word.');
       return;
     }
     exportIdCardsWord({
-      students: filtered,
+      students: targetStudents,
       qrMap,
       barcodeMap,
       profile,
@@ -150,13 +219,13 @@ export const IdCardsView: React.FC<IdCardsViewProps> = ({
     });
     flashNotice(
       'success',
-      `File Word (.doc) ${filtered.length} Kartu ID ukuran standar ISO/IEC 7810 ID-1 (${isPortrait ? '53,98 × 85,60 mm' : '85,60 × 53,98 mm'}) berhasil diunduh.`,
+      `File Word (.doc) ${targetStudents.length} Kartu ID ukuran standar ISO/IEC 7810 ID-1 (${isPortrait ? '53,98 × 85,60 mm' : '85,60 × 53,98 mm'}) berhasil diunduh.`,
     );
   };
 
   const previewPages: Student[][] = [];
-  for (let i = 0; i < filtered.length; i += perPage) {
-    previewPages.push(filtered.slice(i, i + perPage));
+  for (let i = 0; i < activePreviewStudents.length; i += perPage) {
+    previewPages.push(activePreviewStudents.slice(i, i + perPage));
   }
 
   return (
@@ -188,7 +257,7 @@ export const IdCardsView: React.FC<IdCardsViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={handleDownloadWord}
+            onClick={() => handleDownloadWord()}
             className="px-4 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <FileText className="w-4 h-4 text-[#2563EB]" />
@@ -434,7 +503,7 @@ export const IdCardsView: React.FC<IdCardsViewProps> = ({
       {previewOpen && (
         <div
           className="no-print fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
-          onClick={() => setPreviewOpen(false)}
+          onClick={closePreview}
         >
           <div
             className="w-full max-w-5xl max-h-[92vh] bg-[#E2E8F0] rounded-2xl shadow-2xl overflow-hidden flex flex-col"
@@ -447,12 +516,18 @@ export const IdCardsView: React.FC<IdCardsViewProps> = ({
                   Pratinjau Cetak Kartu ID — Standar ISO/IEC 7810 ID-1
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Ukuran fisik asli: <strong>{sizeLabel}</strong> · {filtered.length} kartu ({previewPages.length} lembar A4) · Pilih skala <strong>100% / Actual Size</strong> saat mencetak.
+                  Ukuran fisik asli: <strong>{sizeLabel}</strong> · {activePreviewStudents.length} kartu ({previewPages.length} lembar A4)
+                  {selectedStudent && (
+                    <>
+                      {' '}· Filter siswa: <strong className="text-[#2563EB]">{selectedStudent.name}</strong> (Kelas {selectedStudent.kelas})
+                    </>
+                  )}
+                  {' '}· Pilih skala <strong>100% / Actual Size</strong> saat mencetak.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setPreviewOpen(false)}
+                onClick={closePreview}
                 className="p-2 rounded-xl hover:bg-slate-100 text-slate-600 cursor-pointer"
                 aria-label="Tutup pratinjau"
               >
@@ -504,9 +579,36 @@ export const IdCardsView: React.FC<IdCardsViewProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center">
+                  <button
+                    type="button"
+                    onClick={handleOpenSinglePicker}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold border cursor-pointer transition-colors ${
+                      selectedStudent
+                        ? 'rounded-l-xl bg-[#EFF6FF] border-[#2563EB] text-[#1D4ED8] hover:bg-blue-100'
+                        : 'rounded-xl bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
+                    }`}
+                  >
+                    <UserCheck className="w-3.5 h-3.5 text-[#2563EB]" />
+                    <span className="max-w-[130px] truncate">
+                      {selectedStudent ? selectedStudent.name : 'Cetak Persiswa'}
+                    </span>
+                  </button>
+                  {selectedStudent && (
+                    <button
+                      type="button"
+                      onClick={handleResetSingleStudent}
+                      title="Tampilkan semua kartu siswa"
+                      aria-label="Hapus filter cetak persiswa"
+                      className="inline-flex items-center justify-center px-2 py-1.5 rounded-r-xl bg-[#EFF6FF] border border-l-0 border-[#2563EB] text-[#1D4ED8] hover:bg-blue-100 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
-                  onClick={handleDownloadWord}
+                  onClick={() => handleDownloadWord(activePreviewStudents)}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-bold cursor-pointer"
                 >
                   <FileText className="w-3.5 h-3.5 text-[#2563EB]" />
@@ -514,7 +616,7 @@ export const IdCardsView: React.FC<IdCardsViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={handleDownloadPdf}
+                  onClick={() => void handleDownloadPdf(activePreviewStudents)}
                   disabled={downloadingPdf}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs cursor-pointer"
                 >
@@ -523,7 +625,7 @@ export const IdCardsView: React.FC<IdCardsViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={handleBrowserPrint}
+                  onClick={() => handleBrowserPrint(activePreviewStudents)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold shadow-xs cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
@@ -682,6 +784,145 @@ export const IdCardsView: React.FC<IdCardsViewProps> = ({
                   </div>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Popup Cetak Persiswa (Pilih Kelas & Nama Siswa) */}
+      {singlePickerOpen && (
+        <div
+          className="no-print fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setSinglePickerOpen(false)}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm sm:text-base font-extrabold text-[#0F172A] flex items-center gap-2">
+                  <UserCheck className="w-4 h-4 text-[#2563EB]" />
+                  <span>Cetak Persiswa</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Pilih kelas dan nama siswa untuk mencetak Kartu ID yang dipilih saja.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSinglePickerOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+                aria-label="Tutup popup cetak persiswa"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Pilih Kelas
+                </label>
+                <select
+                  value={pickerClass}
+                  onChange={(e) => handlePickerClassChange(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#F8FAFC] border border-slate-300 focus:border-[#2563EB] focus:ring-2 focus:ring-blue-100 outline-none text-xs sm:text-sm font-semibold text-slate-800"
+                >
+                  <option value="all">Semua Kelas ({students.length} Siswa)</option>
+                  {availableClasses.map((k) => {
+                    const count = students.filter((s) => s.kelas === k).length;
+                    return (
+                      <option key={k} value={k}>
+                        Kelas {k} ({count} Siswa)
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Nama Siswa
+                </label>
+                <select
+                  value={pickerStudentId}
+                  onChange={(e) => setPickerStudentId(e.target.value)}
+                  disabled={pickerClassStudents.length === 0}
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#F8FAFC] border border-slate-300 focus:border-[#2563EB] focus:ring-2 focus:ring-blue-100 outline-none text-xs sm:text-sm font-semibold text-slate-800 disabled:opacity-60"
+                >
+                  {pickerClassStudents.length === 0 ? (
+                    <option value="">Belum ada siswa pada kelas ini</option>
+                  ) : (
+                    pickerClassStudents.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} — NIS {s.nis} (Kelas {s.kelas})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+
+              {pickerChosenStudent && (
+                <div className="p-3 rounded-xl bg-[#EFF6FF] border border-blue-100 flex items-center gap-3">
+                  {pickerChosenStudent.photoUrl ? (
+                    <img
+                      src={pickerChosenStudent.photoUrl}
+                      alt={pickerChosenStudent.name}
+                      className="w-10 h-12 rounded-lg object-cover border border-white shadow-xs shrink-0"
+                    />
+                  ) : (
+                    <div className="w-10 h-12 rounded-lg bg-[#2563EB] text-white flex items-center justify-center font-bold text-xs shrink-0">
+                      {getInitials(pickerChosenStudent.name)}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-bold text-[#0F172A] truncate">
+                      {pickerChosenStudent.name}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-600">
+                      NIS {pickerChosenStudent.nis} · Kelas {pickerChosenStudent.kelas}
+                    </div>
+                    {pickerChosenStudent.parentName && (
+                      <div className="text-[11px] text-slate-500 truncate">
+                        Wali: {pickerChosenStudent.parentName}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                {selectedStudent && (
+                  <button
+                    type="button"
+                    onClick={handleResetSingleStudent}
+                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
+                  >
+                    Tampilkan Semua
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSinglePickerOpen(false)}
+                  className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplySingleStudent}
+                  disabled={!pickerStudentId}
+                  className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-white text-xs font-bold shadow-xs cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span>Tampilkan Kartu</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
