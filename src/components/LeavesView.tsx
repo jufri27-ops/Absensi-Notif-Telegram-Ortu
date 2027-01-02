@@ -10,11 +10,33 @@ import {
 import { AppState, LeaveRequest, LeaveType, UserAccount } from '../types';
 import { formatIndoDate, formatLocalDate, generateLeaveLetterBody } from '../data/seedData';
 
+export type ReviewerRoleLabel = 'Administrator' | 'Guru' | 'Kepsek';
+
+const REVIEWER_OPTIONS: ReviewerRoleLabel[] = ['Administrator', 'Guru', 'Kepsek'];
+
+function defaultReviewerForRole(role: UserAccount['role']): ReviewerRoleLabel {
+  if (role === 'guru') return 'Guru';
+  if (role === 'kepsek') return 'Kepsek';
+  return 'Administrator';
+}
+
+function normalizeReviewerLabel(
+  raw: string | undefined,
+  fallbackRole: UserAccount['role'],
+): ReviewerRoleLabel {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'administrator' || s.includes('admin')) return 'Administrator';
+  if (s === 'guru' || s.includes('guru') || s.includes('wali')) return 'Guru';
+  if (s === 'kepsek' || s.includes('kepsek') || s.includes('kepala')) return 'Kepsek';
+  return defaultReviewerForRole(fallbackRole);
+}
+
 interface LeavesViewProps {
   state: AppState;
   currentUser: UserAccount;
   onSubmitLeave: (req: LeaveRequest) => void;
-  onReviewLeave: (leaveId: string, decision: 'Disetujui' | 'Ditolak') => void;
+  onReviewLeave: (leaveId: string, decision: 'Disetujui' | 'Ditolak', reviewer?: ReviewerRoleLabel) => void;
+  onUpdateLeaveReviewer?: (leaveId: string, reviewer: ReviewerRoleLabel) => void;
 }
 
 export const LeavesView: React.FC<LeavesViewProps> = ({
@@ -22,6 +44,7 @@ export const LeavesView: React.FC<LeavesViewProps> = ({
   currentUser,
   onSubmitLeave,
   onReviewLeave,
+  onUpdateLeaveReviewer,
 }) => {
   const defaultStudent =
     currentUser.role === 'ortu'
@@ -37,6 +60,20 @@ export const LeavesView: React.FC<LeavesViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<'Semua' | 'Menunggu' | 'Disetujui' | 'Ditolak'>('Semua');
   const [previewLetter, setPreviewLetter] = useState<LeaveRequest | null>(null);
   const [feedback, setFeedback] = useState('');
+  const [selectedReviewers, setSelectedReviewers] = useState<Record<string, ReviewerRoleLabel>>({});
+
+  const getRowReviewer = (lv: LeaveRequest): ReviewerRoleLabel =>
+    selectedReviewers[lv.id] || normalizeReviewerLabel(lv.reviewedBy, currentUser.role);
+
+  const handleReviewerChange = (lv: LeaveRequest, nextReviewer: ReviewerRoleLabel) => {
+    setSelectedReviewers((prev) => ({ ...prev, [lv.id]: nextReviewer }));
+    if (onUpdateLeaveReviewer) {
+      onUpdateLeaveReviewer(lv.id, nextReviewer);
+    }
+    if (previewLetter && previewLetter.id === lv.id) {
+      setPreviewLetter({ ...previewLetter, reviewedBy: nextReviewer });
+    }
+  };
 
   const canCreate = currentUser.role === 'ortu' || currentUser.role === 'admin';
   const canReview = currentUser.role === 'admin' || currentUser.role === 'guru' || currentUser.role === 'kepsek';
@@ -319,8 +356,25 @@ export const LeavesView: React.FC<LeavesViewProps> = ({
                         {lv.status}
                       </span>
                     </td>
-                    <td className="py-3 px-3 text-slate-500 whitespace-nowrap">
-                      {lv.reviewedBy || '-'}
+                    <td className="py-3 px-3 whitespace-nowrap">
+                      {canReview ? (
+                        <select
+                          aria-label={`Pilih pemeriksa untuk ${lv.studentName}`}
+                          value={getRowReviewer(lv)}
+                          onChange={(e) =>
+                            handleReviewerChange(lv, e.target.value as ReviewerRoleLabel)
+                          }
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-[#F8FAFC] hover:border-blue-300 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer"
+                        >
+                          {REVIEWER_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="text-slate-500">{lv.reviewedBy || '-'}</span>
+                      )}
                     </td>
                     <td className="py-3 px-3 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
@@ -338,17 +392,17 @@ export const LeavesView: React.FC<LeavesViewProps> = ({
                           <>
                             <button
                               type="button"
-                              onClick={() => onReviewLeave(lv.id, 'Disetujui')}
+                              onClick={() => onReviewLeave(lv.id, 'Disetujui', getRowReviewer(lv))}
                               className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 cursor-pointer"
-                              title="Setujui & Catat Presensi"
+                              title={`Setujui sebagai ${getRowReviewer(lv)} & Catat Presensi`}
                             >
                               <CheckCircle2 className="w-4 h-4" />
                             </button>
                             <button
                               type="button"
-                              onClick={() => onReviewLeave(lv.id, 'Ditolak')}
+                              onClick={() => onReviewLeave(lv.id, 'Ditolak', getRowReviewer(lv))}
                               className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 cursor-pointer"
-                              title="Tolak Surat"
+                              title={`Tolak sebagai ${getRowReviewer(lv)}`}
                             >
                               <XCircle className="w-4 h-4" />
                             </button>
@@ -380,13 +434,32 @@ export const LeavesView: React.FC<LeavesViewProps> = ({
             <pre className="whitespace-pre-wrap font-sans text-sm text-slate-800 leading-relaxed bg-[#F8FAFC] p-5 rounded-2xl border border-slate-200">
               {previewLetter.letterBody}
             </pre>
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+              {canReview && (
+                <div className="flex items-center gap-1.5 mr-auto">
+                  <span className="text-xs font-semibold text-slate-600">Pemeriksa:</span>
+                  <select
+                    aria-label="Pilih pemeriksa surat"
+                    value={getRowReviewer(previewLetter)}
+                    onChange={(e) =>
+                      handleReviewerChange(previewLetter, e.target.value as ReviewerRoleLabel)
+                    }
+                    className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-[#F8FAFC] text-xs font-semibold text-slate-700 cursor-pointer"
+                  >
+                    {REVIEWER_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               {canReview && previewLetter.status === 'Menunggu' && (
                 <>
                   <button
                     type="button"
                     onClick={() => {
-                      onReviewLeave(previewLetter.id, 'Ditolak');
+                      onReviewLeave(previewLetter.id, 'Ditolak', getRowReviewer(previewLetter));
                       setPreviewLetter(null);
                     }}
                     className="px-4 py-2 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold cursor-pointer"
@@ -396,7 +469,7 @@ export const LeavesView: React.FC<LeavesViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      onReviewLeave(previewLetter.id, 'Disetujui');
+                      onReviewLeave(previewLetter.id, 'Disetujui', getRowReviewer(previewLetter));
                       setPreviewLetter(null);
                     }}
                     className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold cursor-pointer"

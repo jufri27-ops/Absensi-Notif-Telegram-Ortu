@@ -762,13 +762,48 @@ export default function App() {
     }));
   };
 
-  const handleReviewLeave = (leaveId: string, decision: 'Disetujui' | 'Ditolak') => {
+  const handleUpdateLeaveReviewer = (
+    leaveId: string,
+    reviewer: 'Administrator' | 'Guru' | 'Kepsek',
+  ) => {
+    if (
+      !currentUser ||
+      (currentUser.role !== 'admin' && currentUser.role !== 'guru' && currentUser.role !== 'kepsek')
+    ) {
+      return;
+    }
+    setState((prev) => ({
+      ...prev,
+      leaveRequests: prev.leaveRequests.map((l) =>
+        l.id === leaveId ? { ...l, reviewedBy: reviewer } : l,
+      ),
+    }));
+  };
+
+  const handleReviewLeave = (
+    leaveId: string,
+    decision: 'Disetujui' | 'Ditolak',
+    reviewer?: 'Administrator' | 'Guru' | 'Kepsek',
+  ) => {
+    if (
+      !currentUser ||
+      (currentUser.role !== 'admin' && currentUser.role !== 'guru' && currentUser.role !== 'kepsek')
+    ) {
+      return;
+    }
     const target = state.leaveRequests.find((l) => l.id === leaveId);
     if (!target) return;
+    const defaultReviewer =
+      currentUser.role === 'guru'
+        ? 'Guru'
+        : currentUser.role === 'kepsek'
+        ? 'Kepsek'
+        : 'Administrator';
+    const reviewedBy = reviewer || defaultReviewer;
     const statusMapped: AttendanceStatus = target.type === 'Sakit' ? 'Sakit' : 'Ijin';
     setState((prev) => {
       const updatedLeaves = prev.leaveRequests.map((l) =>
-        l.id === leaveId ? { ...l, status: decision, reviewedBy: currentUser?.name || 'Admin' } : l,
+        l.id === leaveId ? { ...l, status: decision, reviewedBy } : l,
       );
       if (decision !== 'Disetujui') {
         return { ...prev, leaveRequests: updatedLeaves };
@@ -1120,6 +1155,7 @@ export default function App() {
               currentUser={currentUser}
               onSubmitLeave={handleSubmitLeave}
               onReviewLeave={handleReviewLeave}
+              onUpdateLeaveReviewer={handleUpdateLeaveReviewer}
             />
           )}
           {activeNav === 'security' && currentUser.role === 'admin' && (
