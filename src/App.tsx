@@ -49,6 +49,7 @@ import { testFirestoreConnection } from './lib/firebase';
 import {
   fetchCloudState,
   saveAcademicToCloud,
+  saveTelegramToCloud,
   saveTemplatesToCloud,
   seedCloudFromLocal,
   subscribeLiveCloudCollections,
@@ -855,23 +856,84 @@ export default function App() {
     });
   };
 
-  const handleTestTelegramSend = async (chatId: string, message: string) => {
-    const token = state.telegram.botToken.trim();
+  const handleTestTelegramSend = async (
+    chatId: string,
+    message: string,
+    botTokenOverride?: string,
+  ) => {
+    const token = (
+      botTokenOverride !== undefined ? botTokenOverride : stateRef.current.telegram.botToken
+    ).trim();
+    const targetChatId = chatId.trim();
     if (!token) {
-      return { ok: false, detail: 'Isi Bot Token Telegram terlebih dahulu lalu simpan/tes kembali.' };
+      return {
+        ok: false,
+        detail: 'Isi Bot Token Telegram (@BotFather) terlebih dahulu lalu klik Kirim Tes kembali.',
+      };
     }
+    if (!targetChatId) {
+      return {
+        ok: false,
+        detail: 'Isi Chat ID Telegram tujuan uji coba terlebih dahulu.',
+      };
+    }
+
+    const recordTestLog = (deliveryStatus: 'Terkirim' | 'Gagal') => {
+      const sampleStudent = stateRef.current.students[0];
+      const now = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const sentAt = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+      const log: TelegramLog = {
+        id: `tg-test-${Date.now()}`,
+        studentId: sampleStudent?.id || 'test-admin',
+        studentName: sampleStudent?.name ? `[Uji Coba] ${sampleStudent.name}` : '[Uji Coba] Admin',
+        kelas: sampleStudent?.kelas || '1',
+        chatId: targetChatId,
+        statusType: 'Hadir',
+        message,
+        deliveryStatus,
+        sentAt,
+        date: formatLocalDate(now),
+      };
+      setState((prev) => ({
+        ...prev,
+        telegramLogs: [log, ...prev.telegramLogs].slice(0, 300),
+      }));
+    };
+
     try {
       const res = await fetch('/api/telegram/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ botToken: token, chatId, message }),
+        body: JSON.stringify({ botToken: token, chatId: targetChatId, message }),
       });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
-      return data.ok
-        ? { ok: true, detail: `Pesan uji coba berhasil terkirim ke Chat ID ${chatId}!` }
-        : { ok: false, detail: `Gagal: ${data.error || 'Periksa Bot Token dan pastikan ortu sudah menekan /start di bot.'}` };
+      const rawText = await res.text();
+      let data: { ok?: boolean; error?: string } = {};
+      try {
+        data = rawText ? (JSON.parse(rawText) as { ok?: boolean; error?: string }) : {};
+      } catch {
+        data = { ok: false, error: 'Respons server proxy Telegram tidak valid.' };
+      }
+      if (res.ok && data.ok) {
+        recordTestLog('Terkirim');
+        return {
+          ok: true,
+          detail: `Pesan uji coba berhasil terkirim ke Chat ID ${targetChatId}!`,
+        };
+      }
+      recordTestLog('Gagal');
+      return {
+        ok: false,
+        detail:
+          data.error ||
+          'Periksa Bot Token dan pastikan penerima sudah menekan /start di bot serta menggunakan Chat ID Telegram.',
+      };
     } catch {
-      return { ok: false, detail: 'Gagal menghubungi server proxy Telegram.' };
+      recordTestLog('Gagal');
+      return {
+        ok: false,
+        detail: 'Gagal menghubungi server proxy Telegram. Periksa koneksi internet Anda.',
+      };
     }
   };
 
@@ -1183,10 +1245,28 @@ export default function App() {
                 setState(nextState);
                 flushServerState(nextState);
               }}
-              onUpdateTelegram={(telegram: TelegramSettings) => {
-                const nextState = { ...state, telegram };
+              onUpdateTelegram={async (telegram: TelegramSettings) => {
+                const nextState = { ...stateRef.current, telegram };
+                lastFlushedStateRef.current = nextState;
+                saveAppState(nextState);
                 setState(nextState);
                 flushServerState(nextState);
+                pendingCloudSyncCountRef.current += 1;
+                try {
+                  if (!lastCloudStateRef.current) {
+                    await seedCloudFromLocal(nextState);
+                  } else {
+                    await saveTelegramToCloud(telegram);
+                  }
+                  lastCloudStateRef.current = nextState;
+                  setCloudReady(true);
+                  return { ok: true, cloudSynced: true };
+                } catch (err) {
+                  console.error('Gagal menyimpan pengaturan Telegram ke Firebase Firestore:', err);
+                  return { ok: true, cloudSynced: false };
+                } finally {
+                  pendingCloudSyncCountRef.current = Math.max(0, pendingCloudSyncCountRef.current - 1);
+                }
               }}
               onUpdateTemplates={async (templates: Record<TemplateKey, MessageTemplate>) => {
                 const nextState = { ...stateRef.current, templates };

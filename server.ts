@@ -144,7 +144,7 @@ app.post('/api/telegram/send', async (req, res) => {
       });
     }
 
-    const response = await fetch(`https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`, {
+    let response = await fetch(`https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -154,7 +154,19 @@ app.post('/api/telegram/send', async (req, res) => {
       }),
     });
 
-    const data = (await response.json()) as { ok?: boolean; result?: unknown; description?: string };
+    let data = (await response.json()) as { ok?: boolean; result?: unknown; description?: string };
+    if ((!response.ok || !data.ok) && String(data.description || '').toLowerCase().includes('parse entities')) {
+      response = await fetch(`https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: message,
+        }),
+      });
+      data = (await response.json()) as { ok?: boolean; result?: unknown; description?: string };
+    }
+
     if (!response.ok || !data.ok) {
       return res.status(400).json({
         ok: false,

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   Bell,
   Check,
   CheckCircle2,
@@ -36,14 +37,20 @@ interface SettingsViewProps {
   state: AppState;
   onUpdateProfile: (profile: SchoolProfile) => void;
   onUpdateSchedule: (schedule: ScheduleSettings) => void;
-  onUpdateTelegram: (telegram: TelegramSettings) => void;
+  onUpdateTelegram: (
+    telegram: TelegramSettings,
+  ) => Promise<{ ok: boolean; cloudSynced: boolean }> | void;
   onUpdateTemplates: (
     templates: Record<TemplateKey, MessageTemplate>,
   ) => Promise<{ ok: boolean; cloudSynced: boolean }> | void;
   onUpdateUsers: (users: UserAccount[]) => void;
   onRestoreState: (next: AppState) => void;
   onResetDemo: () => void;
-  onTestTelegramSend: (chatId: string, message: string) => Promise<{ ok: boolean; detail: string }>;
+  onTestTelegramSend: (
+    chatId: string,
+    message: string,
+    botTokenOverride?: string,
+  ) => Promise<{ ok: boolean; detail: string }>;
 }
 
 type SettingsTab = 'school' | 'schedule' | 'telegram' | 'templates' | 'accounts' | 'backup';
@@ -80,6 +87,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [testChatId, setTestChatId] = useState(state.students[0]?.telegramChatId || '');
   const [testStatus, setTestStatus] = useState('');
   const [testingBot, setTestingBot] = useState(false);
+  const [sendingTest, setSendingTest] = useState(false);
+  const [savingTelegram, setSavingTelegram] = useState(false);
+  const [telegramSavedPopup, setTelegramSavedPopup] = useState<{
+    open: boolean;
+    title: string;
+    message: string;
+    cloudSynced: boolean;
+    hasToken: boolean;
+    botUsername: string;
+    autoSend: boolean;
+    schedules: { label: string; value: string }[];
+  }>({
+    open: false,
+    title: 'Berhasil Tersimpan',
+    message: '',
+    cloudSynced: true,
+    hasToken: false,
+    botUsername: '',
+    autoSend: true,
+    schedules: [],
+  });
+  const [testSendPopup, setTestSendPopup] = useState<{
+    open: boolean;
+    variant: 'success' | 'error' | 'warning';
+    title: string;
+    message: string;
+    chatId: string;
+    botUsername: string;
+    sentAt: string;
+  }>({
+    open: false,
+    variant: 'success',
+    title: 'Berhasil Terkirim',
+    message: '',
+    chatId: '',
+    botUsername: '',
+    sentAt: '',
+  });
 
   // Templates local state
   const [templatesForm, setTemplatesForm] = useState<Record<TemplateKey, MessageTemplate>>(state.templates);
@@ -94,19 +139,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }>({ open: false, title: 'Berhasil Tersimpan', message: '', cloudSynced: true, count: TEMPLATE_KEYS.length });
 
   useEffect(() => {
+    setTelegramForm(state.telegram);
+  }, [state.telegram]);
+
+  useEffect(() => {
     setTemplatesForm(state.templates);
   }, [state.templates]);
 
   useEffect(() => {
-    if (!templateSavedPopup.open) return;
+    if (!templateSavedPopup.open && !telegramSavedPopup.open && !testSendPopup.open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setTemplateSavedPopup((prev) => ({ ...prev, open: false }));
+        if (testSendPopup.open) {
+          setTestSendPopup((prev) => ({ ...prev, open: false }));
+        } else if (telegramSavedPopup.open) {
+          setTelegramSavedPopup((prev) => ({ ...prev, open: false }));
+        } else {
+          setTemplateSavedPopup((prev) => ({ ...prev, open: false }));
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [templateSavedPopup.open]);
+  }, [templateSavedPopup.open, telegramSavedPopup.open, testSendPopup.open]);
 
   const handleSaveAllTemplates = async () => {
     if (savingTemplates) return;
@@ -166,18 +221,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleTestBotToken = async () => {
+    const trimmedToken = telegramForm.botToken.trim();
+    if (!trimmedToken) {
+      setTestStatus('Masukkan Bot Token Telegram dari @BotFather terlebih dahulu.');
+      return;
+    }
     setTestingBot(true);
     setTestStatus('');
     try {
       const res = await fetch('/api/telegram/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ botToken: telegramForm.botToken }),
+        body: JSON.stringify({ botToken: trimmedToken }),
       });
-      const data = (await res.json()) as { ok?: boolean; result?: { username?: string }; error?: string };
-      if (data.ok && data.result?.username) {
+      const rawText = await res.text();
+      let data: { ok?: boolean; result?: { username?: string }; error?: string } = {};
+      try {
+        data = rawText
+          ? (JSON.parse(rawText) as { ok?: boolean; result?: { username?: string }; error?: string })
+          : {};
+      } catch {
+        data = { ok: false, error: 'Respons server proxy Telegram tidak valid.' };
+      }
+      if (res.ok && data.ok && data.result?.username) {
         const handle = `@${data.result.username}`;
-        setTelegramForm((prev) => ({ ...prev, botUsername: handle }));
+        setTelegramForm((prev) => ({ ...prev, botToken: trimmedToken, botUsername: handle }));
         setTestStatus(`Berhasil terhubung ke bot ${handle}!`);
       } else {
         setTestStatus(`Gagal: ${data.error || 'Token tidak valid'}`);
@@ -189,24 +257,128 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const handleSaveTelegramSettings = async () => {
+    if (savingTelegram) return;
+    setSavingTelegram(true);
+    try {
+      const rawUsername = telegramForm.botUsername.trim();
+      const normalizedUsername = rawUsername
+        ? rawUsername.startsWith('@')
+          ? rawUsername
+          : `@${rawUsername}`
+        : state.telegram.botUsername || '@HadirGoTG_Bot';
+
+      const normalized: TelegramSettings = {
+        ...telegramForm,
+        botToken: telegramForm.botToken.trim().slice(0, 200),
+        botUsername: normalizedUsername.slice(0, 80),
+        autoSend: Boolean(telegramForm.autoSend),
+        sendOnMasuk: Boolean(telegramForm.sendOnMasuk),
+        sendOnPulang: Boolean(telegramForm.sendOnPulang),
+        sendOnLeaveApproval: Boolean(telegramForm.sendOnLeaveApproval),
+        scheduleMasuk: (telegramForm.scheduleMasuk || '07:10').slice(0, 10),
+        scheduleAlfa: (telegramForm.scheduleAlfa || '08:30').slice(0, 10),
+        schedulePulang: (telegramForm.schedulePulang || '13:30').slice(0, 10),
+        scheduleRecap: (telegramForm.scheduleRecap || '14:00').slice(0, 10),
+      };
+
+      setTelegramForm(normalized);
+      const res = await onUpdateTelegram(normalized);
+      const cloudSynced = res ? res.cloudSynced : true;
+      const hasToken = normalized.botToken.length > 0;
+
+      setTelegramSavedPopup({
+        open: true,
+        title: 'Berhasil Tersimpan',
+        message: cloudSynced
+          ? hasToken
+            ? 'Pengaturan API Bot Telegram dan jadwal notifikasi telah berhasil disimpan serta disinkronkan ke cloud untuk semua perangkat.'
+            : 'Pengaturan jadwal dan identitas Bot Telegram berhasil disimpan ke cloud. Pastikan Bot Token dari @BotFather sudah terisi agar pengiriman otomatis berjalan.'
+          : 'Pengaturan Telegram tersimpan di perangkat ini. Sinkronisasi cloud akan dilanjutkan otomatis saat koneksi kembali stabil.',
+        cloudSynced,
+        hasToken,
+        botUsername: normalized.botUsername,
+        autoSend: normalized.autoSend,
+        schedules: [
+          { label: 'Masuk', value: normalized.scheduleMasuk },
+          { label: 'Alfa', value: normalized.scheduleAlfa },
+          { label: 'Pulang', value: normalized.schedulePulang },
+          { label: 'Rekap', value: normalized.scheduleRecap },
+        ],
+      });
+      showNotice('Pengaturan API & jadwal Telegram berhasil disimpan.');
+    } finally {
+      setSavingTelegram(false);
+    }
+  };
+
   const handleSendTestMessage = async () => {
-    if (!testChatId.trim()) {
-      setTestStatus('Masukkan Chat ID Telegram tujuan uji coba.');
+    if (sendingTest) return;
+    const targetChatId = testChatId.trim();
+    const activeToken = telegramForm.botToken.trim() || state.telegram.botToken.trim();
+    const activeBotName = telegramForm.botUsername.trim() || '@HadirGoTG_Bot';
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const sentAt = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())} WIB`;
+
+    if (!activeToken) {
+      const msg = 'Masukkan Bot Token Telegram dari @BotFather terlebih dahulu sebelum mengirim pesan tes.';
+      setTestStatus(msg);
+      setTestSendPopup({
+        open: true,
+        variant: 'warning',
+        title: 'Isian Belum Lengkap',
+        message: msg,
+        chatId: targetChatId || '-',
+        botUsername: activeBotName,
+        sentAt,
+      });
       return;
     }
-    setTestingBot(true);
-    const sample = formatTemplateMessage(templatesForm.Hadir, {
-      nama: state.students[0]?.name || 'Siswa Contoh',
-      nis: state.students[0]?.nis || '20260101',
-      kelas: state.students[0]?.kelas || '1',
-      tanggal: formatLocalDate(),
-      jam: '06:40:12',
-      status: 'Hadir',
-      sekolah: profileForm.name,
-    });
-    const res = await onTestTelegramSend(testChatId.trim(), sample);
-    setTestStatus(res.detail);
-    setTestingBot(false);
+
+    if (!targetChatId) {
+      const msg = 'Masukkan Chat ID Telegram tujuan uji coba terlebih dahulu.';
+      setTestStatus(msg);
+      setTestSendPopup({
+        open: true,
+        variant: 'warning',
+        title: 'Isian Belum Lengkap',
+        message: msg,
+        chatId: '-',
+        botUsername: activeBotName,
+        sentAt,
+      });
+      return;
+    }
+
+    setSendingTest(true);
+    setTestStatus('Mengirim pesan uji coba ke Telegram...');
+    try {
+      const sample = formatTemplateMessage(templatesForm.Hadir, {
+        nama: state.students[0]?.name || 'Siswa Contoh',
+        nis: state.students[0]?.nis || '20260101',
+        kelas: state.students[0]?.kelas || '1',
+        tanggal: formatLocalDate(),
+        jam: `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`,
+        status: 'Hadir',
+        sekolah: profileForm.name,
+      });
+      const res = await onTestTelegramSend(targetChatId, sample, activeToken);
+      setTestStatus(res.detail);
+      setTestSendPopup({
+        open: true,
+        variant: res.ok ? 'success' : 'error',
+        title: res.ok ? 'Berhasil Terkirim' : 'Gagal Terkirim',
+        message: res.ok
+          ? `Pesan uji coba dari ${activeBotName} telah berhasil dikirim ke Chat ID ${targetChatId}.`
+          : res.detail,
+        chatId: targetChatId,
+        botUsername: activeBotName,
+        sentAt,
+      });
+    } finally {
+      setSendingTest(false);
+    }
   };
 
   const handleAddAccount = (e: React.FormEvent) => {
@@ -568,11 +740,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={() => void handleSendTestMessage()}
-                disabled={testingBot}
-                className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                disabled={sendingTest || testingBot}
+                className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-65 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>Kirim Tes</span>
+                <span>{sendingTest ? 'Mengirim...' : 'Kirim Tes'}</span>
               </button>
             </div>
             {testStatus && <div className="text-xs font-medium text-sky-900">{testStatus}</div>}
@@ -580,14 +752,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <button
             type="button"
-            onClick={() => {
-              onUpdateTelegram(telegramForm);
-              showNotice('Pengaturan API & jadwal Telegram berhasil disimpan.');
-            }}
-            className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
+            onClick={() => void handleSaveTelegramSettings()}
+            disabled={savingTelegram}
+            className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-65 text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
           >
             <Save className="w-4 h-4" />
-            <span>Simpan Pengaturan Telegram</span>
+            <span>{savingTelegram ? 'Menyimpan...' : 'Simpan Pengaturan Telegram'}</span>
           </button>
         </div>
       )}
@@ -954,6 +1124,132 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="button"
               onClick={() => setTemplateSavedPopup((prev) => ({ ...prev, open: false }))}
               className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold cursor-pointer transition-colors"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Popup Berhasil Tersimpan (Pengaturan Telegram) */}
+      {telegramSavedPopup.open && (
+        <div
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-[2px] z-50 flex items-center justify-center p-4"
+          onClick={() => setTelegramSavedPopup((prev) => ({ ...prev, open: false }))}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tg-saved-title"
+        >
+          <div
+            className="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-6 text-center space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-16 h-16 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
+              <CheckCircle2 className="w-9 h-9" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 id="tg-saved-title" className="text-xl font-bold text-[#0F172A]">
+                {telegramSavedPopup.title}
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {telegramSavedPopup.message}
+              </p>
+            </div>
+            <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+              <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-[11px] font-semibold text-slate-700 font-mono">
+                {telegramSavedPopup.botUsername}
+              </span>
+              <span
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
+                  telegramSavedPopup.autoSend
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {telegramSavedPopup.autoSend ? 'Otomatis Aktif' : 'Otomatis Nonaktif'}
+              </span>
+              {telegramSavedPopup.schedules.map((sc) => (
+                <span
+                  key={sc.label}
+                  className="px-2.5 py-1 rounded-lg bg-blue-50 text-[11px] font-semibold text-blue-700 font-mono"
+                >
+                  {sc.label} {sc.value}
+                </span>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setTelegramSavedPopup((prev) => ({ ...prev, open: false }))}
+              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold cursor-pointer transition-colors"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Popup Status Kirim Tes Telegram */}
+      {testSendPopup.open && (
+        <div
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-[2px] z-50 flex items-center justify-center p-4"
+          onClick={() => setTestSendPopup((prev) => ({ ...prev, open: false }))}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tg-test-title"
+        >
+          <div
+            className="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-6 text-center space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto ${
+                testSendPopup.variant === 'success'
+                  ? 'bg-emerald-50 text-emerald-600'
+                  : testSendPopup.variant === 'warning'
+                    ? 'bg-amber-50 text-amber-600'
+                    : 'bg-rose-50 text-rose-600'
+              }`}
+            >
+              {testSendPopup.variant === 'success' ? (
+                <Send className="w-8 h-8" />
+              ) : (
+                <AlertCircle className="w-9 h-9" />
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <h3 id="tg-test-title" className="text-xl font-bold text-[#0F172A]">
+                {testSendPopup.title}
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {testSendPopup.message}
+              </p>
+            </div>
+            {testSendPopup.variant === 'error' && (
+              <div className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-xl p-2.5 leading-relaxed">
+                Tips: Pastikan <strong>Bot Token</strong> valid, tujuan menggunakan <strong>Chat ID angka Telegram</strong> (bukan nomor HP), dan penerima sudah menekan <strong>/start</strong> pada bot.
+              </div>
+            )}
+            <div className="flex flex-wrap justify-center gap-1.5">
+              <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-[11px] font-semibold text-slate-700 font-mono">
+                {testSendPopup.botUsername}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-[11px] font-semibold text-blue-700 font-mono">
+                ID: {testSendPopup.chatId}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-[11px] font-semibold text-slate-600 font-mono">
+                {testSendPopup.sentAt}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTestSendPopup((prev) => ({ ...prev, open: false }))}
+              className={`w-full py-2.5 rounded-xl text-white text-sm font-semibold cursor-pointer transition-colors ${
+                testSendPopup.variant === 'success'
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : testSendPopup.variant === 'warning'
+                    ? 'bg-amber-600 hover:bg-amber-700'
+                    : 'bg-rose-600 hover:bg-rose-700'
+              }`}
             >
               OK
             </button>

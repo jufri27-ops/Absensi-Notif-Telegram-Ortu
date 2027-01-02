@@ -143,6 +143,21 @@ export async function saveTemplatesToCloud(
   }
 }
 
+export async function saveTelegramToCloud(telegram: TelegramSettings): Promise<boolean> {
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'school_settings', 'telegram'), toTelegramPayload(telegram));
+    batch.set(doc(db, 'app_meta', 'bootstrap'), {
+      initialized: true,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'school_settings/telegram');
+  }
+}
+
 function toAcademicPayload(academic?: AcademicConfig): DocumentData {
   const safe = academic || createDefaultAcademicConfig();
   return {
